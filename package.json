@@ -1,0 +1,42 @@
+{
+  "name": "sunny-workspace-api",
+  "version": "1.0.0",
+  "description": "Sunny Workspace API - Atendimento, Chat Interno, Tarefas, Base de Conhecimento e Desenvolvimentos",
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "migrate": "tsx src/scripts/run-migrations.ts",
+    "migrate:from-mongo": "tsx src/scripts/migrate-from-mongo.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.750.0",
+    "@aws-sdk/s3-request-presigner": "^3.750.0",
+    "@raymondfox/lite-orm": "^1.1.0",
+    "@sunnysoft/sdk": "file:./libs/sunnysoft-sdk-0.2.0.tgz",
+    "bcryptjs": "^2.4.3",
+    "compression": "^1.8.1",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^5.3.0",
+    "helmet": "^8.1.0",
+    "joi": "^18.3.2",
+    "jsonwebtoken": "^9.0.2",
+    "pg": "^8.23.1",
+    "ws": "^8.23.3"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/compression": "^1.8.1",
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.6",
+    "@types/jsonwebtoken": "^9.0.9",
+    "@types/node": "^22.13.4",
+    "@types/pg": "^8.23.1",
+    "@types/ws": "^8.18.1",
+    "mongodb": "^6.13.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3"
+  }
+}

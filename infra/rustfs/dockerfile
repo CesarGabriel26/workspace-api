@@ -1,0 +1,2 @@
+# RustFS para testes em dev (S3-compatível local, sem depender da AWS S3)
+FROM rustfs/rustfs:latest
