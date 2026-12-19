@@ -121,7 +121,10 @@ export class BotMessage {
   @field({ nullable: true, unique: true })
   legacyMongoId?: string | null;
 
-  @field({ unique: true })
+  @field({ nullable: true })
+  channelId?: string | null;
+
+  @field()
   key!: string;
 
   @field()
@@ -148,7 +151,10 @@ export class BotMenuOption {
   @field({ nullable: true, unique: true })
   legacyMongoId?: string | null;
 
-  @field({ unique: true })
+  @field({ nullable: true })
+  channelId?: string | null;
+
+  @field()
   optionKey!: string;
 
   @field()

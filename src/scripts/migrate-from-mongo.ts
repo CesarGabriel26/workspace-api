@@ -42,6 +42,7 @@ async function main() {
   const labelIdByName = new Map<string, string>();
   const ticketIdByCode = new Map<number, string>();
   const messageIdByWaId = new Map<string, string>();
+  const legacyWhatsAppChannelId = '00000000-0000-4000-8000-000000000001';
 
   try {
     // 0. Carregar departamentos existentes
@@ -50,6 +51,16 @@ async function main() {
       departmentIdByName.set(String(row.name).toLowerCase(), row.id);
       departmentIdByName.set(String(row.slug).toLowerCase(), row.id);
     }
+
+    await pool.query(
+      `INSERT INTO channels (id, key, name, type) VALUES ($1, 'legacy-whatsapp', 'WhatsApp (legado)', 'whatsapp') ON CONFLICT (key) DO NOTHING`,
+      [legacyWhatsAppChannelId],
+    );
+
+    await pool.query(
+      `UPDATE raw_messages SET channel_id = $1 WHERE channel_id IS NULL`,
+      [legacyWhatsAppChannelId],
+    );
 
     // 1. Migrar Usuários + Sessões + Push Tokens + WebPush
     const mongoUsers = await db.collection('users').find().toArray();
@@ -315,7 +326,34 @@ async function main() {
         parsedTicketCode !== null
           ? `
             INSERT INTO tickets (
-              legacy_mongo_id, code, client_id, company_id, phone_number,
+              legacy_mongo_id, code, client_id, channel_id, company_id, phone_number,
+              department_id, department, status, unread_count,
+              accepted_by_id, accepted_by_name, closed_by_id, closed_by_name,
+              opened_at, closed_at, close_reason, close_activity,
+              resolution_status, obs, is_hibernated,
+              notified_levels, invalid_option_count,
+              away_notified_at, unassigned_department_notified_at, waiting_department_notified_at,
+              updated_at
+            ) VALUES (
+              $1, $2, $3, $4, $5, $6,
+              $7, $8, $9, $10,
+              $11, $12, $13, $14,
+              $15, $16, $17, $18,
+              $19, $20, $21,
+              $22, $23,
+              $24, $25, $26,
+              $27
+            )
+            ON CONFLICT (legacy_mongo_id) DO UPDATE SET
+              status = EXCLUDED.status,
+              company_id = COALESCE(EXCLUDED.company_id, tickets.company_id),
+              closed_at = COALESCE(EXCLUDED.closed_at, tickets.closed_at),
+              updated_at = EXCLUDED.updated_at
+            RETURNING id, code
+          `
+          : `
+            INSERT INTO tickets (
+              legacy_mongo_id, client_id, channel_id, company_id, phone_number,
               department_id, department, status, unread_count,
               accepted_by_id, accepted_by_name, closed_by_id, closed_by_name,
               opened_at, closed_at, close_reason, close_activity,
@@ -339,39 +377,13 @@ async function main() {
               closed_at = COALESCE(EXCLUDED.closed_at, tickets.closed_at),
               updated_at = EXCLUDED.updated_at
             RETURNING id, code
-          `
-          : `
-            INSERT INTO tickets (
-              legacy_mongo_id, client_id, company_id, phone_number,
-              department_id, department, status, unread_count,
-              accepted_by_id, accepted_by_name, closed_by_id, closed_by_name,
-              opened_at, closed_at, close_reason, close_activity,
-              resolution_status, obs, is_hibernated,
-              notified_levels, invalid_option_count,
-              away_notified_at, unassigned_department_notified_at, waiting_department_notified_at,
-              updated_at
-            ) VALUES (
-              $1, $2, $3, $4,
-              $5, $6, $7, $8,
-              $9, $10, $11, $12,
-              $13, $14, $15, $16,
-              $17, $18, $19,
-              $20, $21,
-              $22, $23, $24,
-              $25
-            )
-            ON CONFLICT (legacy_mongo_id) DO UPDATE SET
-              status = EXCLUDED.status,
-              company_id = COALESCE(EXCLUDED.company_id, tickets.company_id),
-              closed_at = COALESCE(EXCLUDED.closed_at, tickets.closed_at),
-              updated_at = EXCLUDED.updated_at
-            RETURNING id, code
           `,
         parsedTicketCode !== null
           ? [
               String(t._id),
               parsedTicketCode,
               clientId,
+              legacyWhatsAppChannelId,
               companyId,
               phone,
               deptId,
@@ -399,6 +411,7 @@ async function main() {
           : [
               String(t._id),
               clientId,
+              legacyWhatsAppChannelId,
               companyId,
               phone,
               deptId,
@@ -457,7 +470,7 @@ async function main() {
         const mRes = await pool.query(
           `
           INSERT INTO messages (
-            legacy_mongo_id, ticket_id, client_id, wa_message_id, temp_message_id,
+            legacy_mongo_id, ticket_id, client_id, channel_id, wa_message_id, temp_message_id,
             body, type, direction, timestamp, status, delivered, read,
             reply_to_wa_message_id, is_forwarded, edited, edited_at, deleted,
             has_media, file_link, file_name, width, height,
@@ -466,14 +479,14 @@ async function main() {
             transcription, transcription_loading, image_analysis, image_analysis_loading,
             pdf_text, pdf_text_loading, pdf_summary, pdf_summary_loading
           ) VALUES (
-            $1, $2, $3, $4, $5,
-            $6, $7, $8, $9, $10, $11, $12,
-            $13, $14, $15, $16, $17,
-            $18, $19, $20, $21, $22,
-            $23, $24, $25, $26,
-            $27, $28, $29, $30,
-            $31, $32, $33, $34,
-            $35, $36, $37, $38
+            $1, $2, $3, $4, $5, $6,
+            $7, $8, $9, $10, $11, $12, $13,
+            $14, $15, $16, $17, $18,
+            $19, $20, $21, $22, $23,
+            $24, $25, $26, $27,
+            $28, $29, $30, $31,
+            $32, $33, $34, $35,
+            $36, $37, $38, $39
           )
           ON CONFLICT (wa_message_id) DO UPDATE SET
             body = EXCLUDED.body,
@@ -485,6 +498,7 @@ async function main() {
             legacyMsgId,
             pgTicketId,
             clientId,
+            legacyWhatsAppChannelId,
             waMsgId,
             normalizeString(m.tempMessageId),
             m.message ?? '',

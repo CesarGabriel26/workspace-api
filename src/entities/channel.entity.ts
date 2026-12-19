@@ -1,31 +1,30 @@
 import { table, field, FieldType } from '@raymondfox/lite-orm';
 
-@table('wa_raw_messages')
-export class WaRawMessage {
+export type ChannelType = 'whatsapp' | 'webchat' | 'email' | 'other';
+
+@table('channels')
+export class Channel {
   @field({ primaryKey: true, generated: true })
   id!: string;
 
   @field({ unique: true })
-  waMessageId!: string;
+  key!: string;
 
   @field()
-  chatJid!: string;
+  name!: string;
 
   @field()
-  fromMe!: boolean;
+  type!: ChannelType;
 
   @field()
-  hasMedia!: boolean;
-
-  @field({ nullable: true })
-  mediaType?: string | null;
+  isActive!: boolean;
 
   @field({ type: FieldType.JSONB })
-  rawPayload!: Record<string, unknown>;
-
-  @field({ type: FieldType.TIMESTAMP })
-  expiresAt!: Date;
+  settings!: Record<string, unknown>;
 
   @field({ type: FieldType.TIMESTAMP, generated: true })
   createdAt!: Date;
+
+  @field({ type: FieldType.TIMESTAMP, generated: true })
+  updatedAt!: Date;
 }

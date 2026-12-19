@@ -2,6 +2,7 @@ import { table, field, manyToMany, manyToOne, oneToMany, FieldType } from '@raym
 import { Company } from './company.entity';
 import { Ticket } from './ticket.entity';
 import { Message } from './message.entity';
+import { ClientIdentity } from './client-identity.entity';
 
 @table('clients')
 export class Client {
@@ -11,11 +12,14 @@ export class Client {
   @field({ nullable: true, unique: true })
   legacyMongoId?: string | null;
 
-  @field({ unique: true })
-  phone!: string;
+  @field({ nullable: true, unique: true })
+  phone?: string | null;
 
   @field({ nullable: true, unique: true })
   lid?: string | null;
+
+  @field({ nullable: true })
+  email?: string | null;
 
   @field()
   name!: string;
@@ -72,6 +76,14 @@ export class Client {
     alias: 'messages',
   })
   messages?: Message[];
+
+  @oneToMany({
+    entity: () => ClientIdentity,
+    localField: 'id',
+    foreignField: 'clientId',
+    alias: 'identities',
+  })
+  identities?: ClientIdentity[];
 }
 
 @table('client_companies')

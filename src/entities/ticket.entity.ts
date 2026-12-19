@@ -5,6 +5,7 @@ import { Department } from './department.entity';
 import { User } from './user.entity';
 import { Message } from './message.entity';
 import { Label } from './label.entity';
+import { Channel } from './channel.entity';
 
 export type TicketResolutionStatus = 'resolvido' | 'nao_resolvido' | 'em_andamento';
 
@@ -22,11 +23,20 @@ export class Ticket {
   @field()
   clientId!: string;
 
+  @field()
+  channelId!: string;
+
   @field({ nullable: true })
   companyId?: string | null;
 
-  @field()
-  phoneNumber!: string;
+  @field({ nullable: true })
+  phoneNumber?: string | null;
+
+  @field({ nullable: true })
+  contactIdentifier?: string | null;
+
+  @field({ type: FieldType.JSONB })
+  originMetadata!: Record<string, unknown>;
 
   @field({ nullable: true })
   departmentId?: string | null;
@@ -109,6 +119,14 @@ export class Ticket {
     alias: 'company',
   })
   company?: Company | null;
+
+  @manyToOne({
+    entity: () => Channel,
+    localField: 'channelId',
+    foreignField: 'id',
+    alias: 'channel',
+  })
+  channel?: Channel;
 
   @manyToOne({
     entity: () => Department,

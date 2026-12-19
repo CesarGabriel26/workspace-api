@@ -25,6 +25,21 @@ export class Company {
   @field({ nullable: true })
   address?: string | null;
 
+  @field({ type: FieldType.STRING_ARRAY })
+  contacts!: string[];
+
+  @field({ nullable: true })
+  technicalSheet?: string | null;
+
+  @field({ nullable: true })
+  technicalSheetUpdatedBy?: string | null;
+
+  @field({ type: FieldType.TIMESTAMP, nullable: true })
+  technicalSheetUpdatedAt?: Date | null;
+
+  @field({ type: FieldType.JSONB })
+  externalSystemData!: Record<string, unknown>;
+
   @field()
   isActive!: boolean;
 

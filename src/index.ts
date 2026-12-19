@@ -5,6 +5,8 @@ import { connectDatabase, disconnectDatabase, executeMigrations } from './infra/
 import { ensureStorageBucket } from './infra/storage';
 import { createApp } from './app';
 import { createSocket } from './socket';
+import { channelDispatcher } from './services/channels/channel-dispatcher.service';
+import { whatsappChannelManager } from './services/channels/whatsapp/whatsapp-channel.manager';
 
 const log = logger.scope('Bootstrap');
 
@@ -24,6 +26,9 @@ async function startServer() {
       }
     }
 
+    // Registra adaptadores de canal disponíveis
+    channelDispatcher.register(whatsappChannelManager);
+
     const app = createApp();
     const server = createServer(app);
 
@@ -31,6 +36,9 @@ async function startServer() {
 
     server.listen(env.port, '0.0.0.0', () => {
       log.success(`Sunny Workspace API rodando em http://0.0.0.0:${env.port} (${env.nodeEnv})`);
+      whatsappChannelManager.startAutoConnectChannels().catch((err) => {
+        log.warn(`Erro ao inicializar auto-connect WhatsApp: ${err?.message || String(err)}`);
+      });
     });
 
     const shutdown = async (signal: string) => {
@@ -38,6 +46,7 @@ async function startServer() {
 
       server.close(async () => {
         try {
+          await whatsappChannelManager.shutdownAll();
           if (typeof (socket as any).stop === 'function') {
             (socket as any).stop();
           }

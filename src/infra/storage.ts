@@ -83,6 +83,17 @@ export async function getObjectPresignedUrl(key: string, expiresInSeconds = 3600
   );
 }
 
+export async function getObjectData(key: string, range?: string) {
+  const client = getStorageClient();
+  return client.send(
+    new GetObjectCommand({
+      Bucket: env.storage.bucket,
+      Key: key,
+      Range: range,
+    }),
+  );
+}
+
 export async function deleteObject(key: string): Promise<void> {
   const client = getStorageClient();
   await client.send(

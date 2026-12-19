@@ -25,10 +25,27 @@ export const env = {
     port: parseNumber(process.env.PGPORT, 5432),
     user: process.env.PGUSER || 'postgres',
     password: process.env.PGPASSWORD || '',
-    database: process.env.PGDATABASE || 'sunnychat',
+    database: process.env.PGDATABASE || 'sunny_workspace',
     ssl: parseBoolean(process.env.PGSSL, false),
     max: parseNumber(process.env.PG_POOL_MAX, 20),
     runMigrationsOnStartup: parseBoolean(process.env.RUN_MIGRATIONS_ON_STARTUP, true),
+  },
+
+  whatsapp: {
+    autoConnectOnStartup: parseBoolean(process.env.WHATSAPP_AUTO_CONNECT, false),
+    logLevel: process.env.BAILEYS_LOG_LEVEL || 'warn',
+  },
+
+  ticket: {
+    reopenWindowMinutes: parseNumber(process.env.TICKET_REOPEN_WINDOW_MINUTES, 30),
+    botMaxMessageAgeMinutes: parseNumber(process.env.BOT_MAX_MESSAGE_AGE_MINUTES, 15),
+    maxInvalidOptionReplies: parseNumber(process.env.MAX_INVALID_OPTION_REPLIES, 3),
+    maxEditWindowMinutes: parseNumber(process.env.MAX_EDIT_WINDOW_MINUTES, 10),
+    maxLabelsPerTicket: parseNumber(process.env.MAX_LABELS_PER_TICKET, 5),
+  },
+
+  auth: {
+    maxActiveSessions: parseNumber(process.env.AUTH_MAX_ACTIVE_SESSIONS, 5),
   },
 
   jwt: {

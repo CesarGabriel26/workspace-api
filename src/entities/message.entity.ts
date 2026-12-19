@@ -2,6 +2,7 @@ import { table, field, manyToOne, FieldType } from '@raymondfox/lite-orm';
 import { Ticket } from './ticket.entity';
 import { Client } from './client.entity';
 import { User } from './user.entity';
+import { Channel } from './channel.entity';
 
 export interface InteractiveButtonData {
   kind: 'copy' | 'url' | 'call' | 'reply' | 'pix';
@@ -43,6 +44,8 @@ export interface ExternalAdReplyData {
   sourceType?: string;
 }
 
+export type MessageVisibility = 'public' | 'internal';
+
 @table('messages')
 export class Message {
   @field({ primaryKey: true, generated: true })
@@ -55,6 +58,9 @@ export class Message {
   ticketId?: string | null;
 
   @field()
+  channelId!: string;
+
+  @field()
   clientId!: string;
 
   @field({ nullable: true })
@@ -62,6 +68,9 @@ export class Message {
 
   @field({ nullable: true, unique: true })
   waMessageId?: string | null;
+
+  @field({ nullable: true })
+  providerMessageId?: string | null;
 
   @field({ nullable: true })
   tempMessageId?: string | null;
@@ -74,6 +83,9 @@ export class Message {
 
   @field()
   direction!: string;
+
+  @field()
+  visibility!: MessageVisibility;
 
   @field({ type: FieldType.TIMESTAMP })
   timestamp!: Date;
@@ -92,6 +104,9 @@ export class Message {
 
   @field({ nullable: true })
   replyToWaMessageId?: string | null;
+
+  @field({ nullable: true })
+  replyToProviderMessageId?: string | null;
 
   @field({ nullable: true })
   forwardedFromMessageId?: string | null;
@@ -156,6 +171,9 @@ export class Message {
   @field({ type: FieldType.JSONB, nullable: true })
   interactiveData?: InteractiveData | null;
 
+  @field({ type: FieldType.JSONB })
+  metadata!: Record<string, unknown>;
+
   @field({ nullable: true })
   botMessageKey?: string | null;
 
@@ -215,6 +233,14 @@ export class Message {
     alias: 'senderUser',
   })
   senderUser?: User | null;
+
+  @manyToOne({
+    entity: () => Channel,
+    localField: 'channelId',
+    foreignField: 'id',
+    alias: 'channel',
+  })
+  channel?: Channel;
 
   @manyToOne({
     entity: () => Message,
