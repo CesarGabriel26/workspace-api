@@ -183,6 +183,12 @@ export default class ListTicketsUseCase {
       });
     }
 
+    items.sort((a: any, b: any) => {
+      const tsA = new Date(a.lastMessage?.timestamp || a.updatedAt || a.createdAt || 0).getTime();
+      const tsB = new Date(b.lastMessage?.timestamp || b.updatedAt || b.createdAt || 0).getTime();
+      return (Number.isNaN(tsB) ? 0 : tsB) - (Number.isNaN(tsA) ? 0 : tsA);
+    });
+
     return {
       ...result,
       items,

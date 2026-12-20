@@ -5,12 +5,21 @@ import { mediaUploadMiddleware } from '../utils/media.util';
 import listTicketMessagesController, {
   listTicketMessagesSchema,
 } from '../usecases/message/listTicketMessagesUseCase';
-import manageMessageController, {
+import sendMessageController, {
   sendMessageSchema,
+} from '../usecases/message/sendMessageUseCase';
+import editMessageController, {
   editMessageSchema,
-  messageIdParamSchema,
+} from '../usecases/message/editMessageUseCase';
+import deleteMessageController, {
+  deleteMessageSchema,
+} from '../usecases/message/deleteMessageUseCase';
+import searchMessagesController, {
   searchMessagesSchema,
-} from '../usecases/message/manageMessageUseCase';
+} from '../usecases/message/searchMessagesUseCase';
+import getMessageMediaController, {
+  getMessageMediaSchema,
+} from '../usecases/message/getMessageMediaUseCase';
 
 const router = Router();
 
@@ -18,7 +27,7 @@ router.get(
   '/search',
   authMiddleware,
   requestValidator(searchMessagesSchema),
-  manageMessageController.search,
+  searchMessagesController.handle,
 );
 router.get(
   '/tickets/:ticketId',
@@ -31,25 +40,25 @@ router.post(
   authMiddleware,
   mediaUploadMiddleware.single('file'),
   requestValidator(sendMessageSchema),
-  manageMessageController.send,
+  sendMessageController.handle,
 );
 router.patch(
   '/:messageId',
   authMiddleware,
   requestValidator(editMessageSchema),
-  manageMessageController.edit,
+  editMessageController.handle,
 );
 router.delete(
   '/:messageId',
   authMiddleware,
-  requestValidator(messageIdParamSchema),
-  manageMessageController.remove,
+  requestValidator(deleteMessageSchema),
+  deleteMessageController.handle,
 );
 router.get(
   '/:messageId/media',
   authMiddleware,
-  requestValidator(messageIdParamSchema),
-  manageMessageController.getMedia,
+  requestValidator(getMessageMediaSchema),
+  getMessageMediaController.handle,
 );
 
 export default router;

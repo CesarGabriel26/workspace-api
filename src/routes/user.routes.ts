@@ -2,17 +2,28 @@ import { Router } from 'express';
 import requestValidator from '../middleware/request-validator.middleware';
 import { authMiddleware } from '../middleware/auth.middleware';
 import listUsersController, { listUsersSchema } from '../usecases/user/listUsersUseCase';
-import updateUserPreferencesController, {
+import updateSignatureController, {
   updateSignatureSchema,
+} from '../usecases/user/updateSignatureUseCase';
+import updateNotificationSettingsController, {
   updateNotificationSettingsSchema,
+} from '../usecases/user/updateNotificationSettingsUseCase';
+import updateUserStatusController, {
   updateUserStatusSchema,
-} from '../usecases/user/updateUserPreferencesUseCase';
-import manageAllowedUsersController, {
+} from '../usecases/user/updateUserStatusUseCase';
+import listAllowedUsersController from '../usecases/user/listAllowedUsersUseCase';
+import createAllowedUserController, {
   createAllowedUserSchema,
+} from '../usecases/user/createAllowedUserUseCase';
+import updateAllowedUserController, {
   updateAllowedUserSchema,
-  userIdParamSchema,
+} from '../usecases/user/updateAllowedUserUseCase';
+import deactivateAllowedUserController, {
+  deactivateAllowedUserSchema,
+} from '../usecases/user/deactivateAllowedUserUseCase';
+import togglePasswordResetController, {
   togglePasswordResetSchema,
-} from '../usecases/user/manageAllowedUsersUseCase';
+} from '../usecases/user/togglePasswordResetUseCase';
 
 const router = Router();
 
@@ -22,45 +33,45 @@ router.patch(
   '/me/signature',
   authMiddleware,
   requestValidator(updateSignatureSchema),
-  updateUserPreferencesController.updateSignature,
+  updateSignatureController.handle,
 );
 router.patch(
   '/me/notifications',
   authMiddleware,
   requestValidator(updateNotificationSettingsSchema),
-  updateUserPreferencesController.updateNotifications,
+  updateNotificationSettingsController.handle,
 );
 router.patch(
   '/me/status',
   authMiddleware,
   requestValidator(updateUserStatusSchema),
-  updateUserPreferencesController.updateStatus,
+  updateUserStatusController.handle,
 );
 
-router.get('/allowed', authMiddleware, manageAllowedUsersController.list);
+router.get('/allowed', authMiddleware, listAllowedUsersController.handle);
 router.post(
   '/allowed',
   authMiddleware,
   requestValidator(createAllowedUserSchema),
-  manageAllowedUsersController.create,
+  createAllowedUserController.handle,
 );
 router.patch(
   '/allowed/:userId',
   authMiddleware,
   requestValidator(updateAllowedUserSchema),
-  manageAllowedUsersController.update,
+  updateAllowedUserController.handle,
 );
 router.delete(
   '/allowed/:userId',
   authMiddleware,
-  requestValidator(userIdParamSchema),
-  manageAllowedUsersController.deactivate,
+  requestValidator(deactivateAllowedUserSchema),
+  deactivateAllowedUserController.handle,
 );
 router.patch(
   '/:userId/password-reset',
   authMiddleware,
   requestValidator(togglePasswordResetSchema),
-  manageAllowedUsersController.togglePasswordReset,
+  togglePasswordResetController.handle,
 );
 
 export default router;

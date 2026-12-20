@@ -2,19 +2,9 @@ import { getDatabase } from '@raymondfox/lite-orm';
 import { User, UserSession } from '../../../entities';
 import { hashPassword } from '../../../utils/auth.utils';
 import { httpError } from '../../../utils/http-error.util';
-import { CheckPasswordResetDTO, ResetPasswordDTO } from './resetPasswordUseCaseDTO';
+import { ResetPasswordDTO } from './resetPasswordUseCaseDTO';
 
 export default class ResetPasswordUseCase {
-  async check(dto: CheckPasswordResetDTO) {
-    const email = dto.email.trim().toLowerCase();
-    return getDatabase().transaction(async (_client, tx) => {
-      const user = await tx.getRepository(User).findOne({ filters: { email, isActive: true } });
-      return {
-        canReset: Boolean(user && user.isReset),
-      };
-    });
-  }
-
   async execute(dto: ResetPasswordDTO) {
     const email = dto.email.trim().toLowerCase();
     return getDatabase().transaction(async (_client, tx) => {

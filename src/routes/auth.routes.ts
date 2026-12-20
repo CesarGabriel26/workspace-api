@@ -8,14 +8,20 @@ import meController from '../usecases/auth/meUseCase';
 import validateAllowedEmailController, {
   validateAllowedEmailSchema,
 } from '../usecases/auth/validateAllowedEmailUseCase';
-import resetPasswordController, {
+import checkPasswordResetController, {
   checkPasswordResetSchema,
+} from '../usecases/auth/checkPasswordResetUseCase';
+import resetPasswordController, {
   resetPasswordSchema,
 } from '../usecases/auth/resetPasswordUseCase';
-import manageSessionsController, {
+import listSessionsController from '../usecases/auth/listSessionsUseCase';
+import renameSessionController, {
   renameSessionSchema,
+} from '../usecases/auth/renameSessionUseCase';
+import revokeSessionController, {
   revokeSessionSchema,
-} from '../usecases/auth/manageSessionsUseCase';
+} from '../usecases/auth/revokeSessionUseCase';
+import revokeOtherSessionsController from '../usecases/auth/revokeOtherSessionsUseCase';
 
 const router = Router();
 
@@ -29,7 +35,7 @@ router.get(
 router.post(
   '/check-password-reset',
   requestValidator(checkPasswordResetSchema),
-  resetPasswordController.check,
+  checkPasswordResetController.handle,
 );
 router.post('/reset-password', requestValidator(resetPasswordSchema), resetPasswordController.handle);
 
@@ -37,19 +43,19 @@ router.get('/me', authMiddleware, meController.handle);
 router.get('/validate-token', authMiddleware, meController.handle);
 router.post('/logout', authMiddleware, logoutController.handle);
 
-router.get('/sessions', authMiddleware, manageSessionsController.list);
+router.get('/sessions', authMiddleware, listSessionsController.handle);
 router.patch(
   '/sessions/:sessionId',
   authMiddleware,
   requestValidator(renameSessionSchema),
-  manageSessionsController.rename,
+  renameSessionController.handle,
 );
 router.delete(
   '/sessions/:sessionId',
   authMiddleware,
   requestValidator(revokeSessionSchema),
-  manageSessionsController.revoke,
+  revokeSessionController.handle,
 );
-router.delete('/sessions', authMiddleware, manageSessionsController.revokeOthers);
+router.delete('/sessions', authMiddleware, revokeOtherSessionsController.handle);
 
 export default router;

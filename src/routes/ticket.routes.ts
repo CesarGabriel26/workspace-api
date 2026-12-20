@@ -5,19 +5,30 @@ import createTicketController, { createTicketSchema } from '../usecases/ticket/c
 import listTicketsController, { listTicketsSchema } from '../usecases/ticket/listTicketsUseCase';
 import getTicketController, { getTicketSchema } from '../usecases/ticket/getTicketUseCase';
 import setTicketLabelsController, { setTicketLabelsSchema } from '../usecases/ticket/setTicketLabelsUseCase';
-import ticketLifecycleController, {
-  ticketIdParamSchema,
-  clientIdHistoryParamSchema,
-  findOrOpenTicketSchema,
-  acceptTicketSchema,
-  closeTicketSchema,
-  transferTicketSchema,
-  hibernateTicketSchema,
-  markUnreadTicketSchema,
-  updateTicketCompanySchema,
+import listClosedTicketsController, {
   listClosedTicketsSchema,
+} from '../usecases/ticket/listClosedTicketsUseCase';
+import listClientHistoryController, {
+  listClientHistorySchema,
+} from '../usecases/ticket/listClientHistoryUseCase';
+import findOrOpenTicketController, {
+  findOrOpenTicketSchema,
+} from '../usecases/ticket/findOrOpenTicketUseCase';
+import acceptTicketController, { acceptTicketSchema } from '../usecases/ticket/acceptTicketUseCase';
+import closeTicketController, { closeTicketSchema } from '../usecases/ticket/closeTicketUseCase';
+import reopenTicketController, { reopenTicketSchema } from '../usecases/ticket/reopenTicketUseCase';
+import transferTicketController, { transferTicketSchema } from '../usecases/ticket/transferTicketUseCase';
+import hibernateTicketController, { hibernateTicketSchema } from '../usecases/ticket/hibernateTicketUseCase';
+import markTicketReadController, { markTicketReadSchema } from '../usecases/ticket/markTicketReadUseCase';
+import markTicketUnreadController, {
+  markTicketUnreadSchema,
+} from '../usecases/ticket/markTicketUnreadUseCase';
+import updateTicketCompanyController, {
+  updateTicketCompanySchema,
+} from '../usecases/ticket/updateTicketCompanyUseCase';
+import createTaskFromTicketController, {
   createTaskFromTicketSchema,
-} from '../usecases/ticket/ticketLifecycleUseCase';
+} from '../usecases/ticket/createTaskFromTicketUseCase';
 
 const router = Router();
 
@@ -26,19 +37,19 @@ router.get(
   '/closed',
   authMiddleware,
   requestValidator(listClosedTicketsSchema),
-  ticketLifecycleController.listClosed,
+  listClosedTicketsController.handle,
 );
 router.get(
   '/client/:clientId/history',
   authMiddleware,
-  requestValidator(clientIdHistoryParamSchema),
-  ticketLifecycleController.listClientHistory,
+  requestValidator(listClientHistorySchema),
+  listClientHistoryController.handle,
 );
 router.post(
   '/find-or-open',
   authMiddleware,
   requestValidator(findOrOpenTicketSchema),
-  ticketLifecycleController.findOrOpen,
+  findOrOpenTicketController.handle,
 );
 router.post('/', authMiddleware, requestValidator(createTicketSchema), createTicketController.handle);
 
@@ -53,55 +64,55 @@ router.post(
   '/:ticketId/accept',
   authMiddleware,
   requestValidator(acceptTicketSchema),
-  ticketLifecycleController.accept,
+  acceptTicketController.handle,
 );
 router.post(
   '/:ticketId/close',
   authMiddleware,
   requestValidator(closeTicketSchema),
-  ticketLifecycleController.close,
+  closeTicketController.handle,
 );
 router.post(
   '/:ticketId/reopen',
   authMiddleware,
-  requestValidator(ticketIdParamSchema),
-  ticketLifecycleController.reopen,
+  requestValidator(reopenTicketSchema),
+  reopenTicketController.handle,
 );
 router.post(
   '/:ticketId/transfer',
   authMiddleware,
   requestValidator(transferTicketSchema),
-  ticketLifecycleController.transfer,
+  transferTicketController.handle,
 );
 router.post(
   '/:ticketId/hibernate',
   authMiddleware,
   requestValidator(hibernateTicketSchema),
-  ticketLifecycleController.hibernate,
+  hibernateTicketController.handle,
 );
 router.post(
   '/:ticketId/read',
   authMiddleware,
-  requestValidator(ticketIdParamSchema),
-  ticketLifecycleController.markRead,
+  requestValidator(markTicketReadSchema),
+  markTicketReadController.handle,
 );
 router.post(
   '/:ticketId/unread',
   authMiddleware,
-  requestValidator(markUnreadTicketSchema),
-  ticketLifecycleController.markUnread,
+  requestValidator(markTicketUnreadSchema),
+  markTicketUnreadController.handle,
 );
 router.patch(
   '/:ticketId/company',
   authMiddleware,
   requestValidator(updateTicketCompanySchema),
-  ticketLifecycleController.updateCompany,
+  updateTicketCompanyController.handle,
 );
 router.post(
   '/:ticketId/tasks',
   authMiddleware,
   requestValidator(createTaskFromTicketSchema),
-  ticketLifecycleController.createTask,
+  createTaskFromTicketController.handle,
 );
 
 export default router;

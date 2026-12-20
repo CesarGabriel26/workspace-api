@@ -10,6 +10,8 @@ import channelRoutes from './channel.routes';
 import taskRoutes from './task.routes';
 import labelRoutes from './label.routes';
 import messageRoutes from './message.routes';
+import aiRoutes from './ai.routes';
+import internalChatRoutes from './internal-chat.routes';
 
 const router = Router();
 
@@ -24,5 +26,7 @@ router.use('/channels', channelRoutes);
 router.use('/tasks', taskRoutes);
 router.use('/labels', labelRoutes);
 router.use('/messages', messageRoutes);
+router.use('/ai', aiRoutes);
+router.use('/internal-chat', internalChatRoutes);
 
 export default router;

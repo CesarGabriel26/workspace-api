@@ -114,9 +114,10 @@ export const createSocket = (server: Server): NodeSocketServer => {
           role: identity.role,
           unreadNotifications,
         });
+        log.info(`Cliente conectado: ${client.id} (${identity.username} / ${userRoom(identity.userId)})`);
+      } else {
+        log.warn(`Cliente conectado sem identidade autenticada: ${client.id}`);
       }
-
-      log.info(`Cliente conectado: ${client.id}`);
     },
     onClose: (client: SocketClient) => {
       const identity = (client.user || client.metadata || {}) as SocketStaffIdentity;
@@ -143,6 +144,10 @@ export const createSocket = (server: Server): NodeSocketServer => {
     onError: (_client: SocketClient, error: Error) => {
       log.warn(`Erro no socket: ${error.message}`);
     },
+  });
+
+  socket.on<{ ts?: number }>('ping', (client, data) => {
+    socket.sendEvent(client, 'pong', { ts: data?.ts ?? Date.now(), serverTs: Date.now() });
   });
 
   socket.on<{ focused?: boolean; deviceType?: 'desktop' | 'mobile' }>('presence', (client, data) => {

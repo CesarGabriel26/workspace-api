@@ -84,6 +84,20 @@ export const socketEmitter = {
     return server.to(userRoom(userId)).sendEvent(event, data);
   },
 
+  emitToUsers<T = unknown>(userIds: Iterable<string>, event: string, data: T): number {
+    const server = getSocketServer();
+    if (!server) return 0;
+    const uniqueIds = new Set<string>();
+    for (const id of userIds) {
+      if (id) uniqueIds.add(id);
+    }
+    let totalSent = 0;
+    for (const uid of uniqueIds) {
+      totalSent += server.to(userRoom(uid)).sendEvent(event, data);
+    }
+    return totalSent;
+  },
+
   emitToRole<T = unknown>(role: string, event: string, data: T): number {
     const server = getSocketServer();
     if (!server || !role) return 0;

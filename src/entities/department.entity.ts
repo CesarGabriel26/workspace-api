@@ -12,6 +12,9 @@ export class Department {
   name!: string;
 
   @field()
+  color!: string;
+
+  @field()
   isServiceable!: boolean;
 
   @field()

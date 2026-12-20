@@ -40,6 +40,7 @@ async function main() {
   const companyIdByName = new Map<string, string>();
   const clientIdByPhone = new Map<string, string>();
   const labelIdByName = new Map<string, string>();
+  const labelIdByMongoId = new Map<string, string>();
   const ticketIdByCode = new Map<number, string>();
   const messageIdByWaId = new Map<string, string>();
   const legacyWhatsAppChannelId = '00000000-0000-4000-8000-000000000001';
@@ -287,21 +288,141 @@ async function main() {
           normalizeDate(l.updatedAt, new Date()),
         ],
       );
-      labelIdByName.set(name.toLowerCase(), res.rows[0].id as string);
+      const pgLabelId = res.rows[0].id as string;
+      labelIdByName.set(name.toLowerCase(), pgLabelId);
+      labelIdByMongoId.set(String(l._id), pgLabelId);
     }
 
     // 5. Migrar Tickets + Labels + Mensagens desacopladas
-    const pendingReplies: Array<{ pgMessageId: string; replyToWaId: string }> = [];
-    const ticketCursor = db.collection('tickets').find().sort({ openedAt: 1, _id: 1 });
+    //    - Prioriza tickets ativos ('Atendendo', 'Aguardando') para ficarem disponíveis primeiro
+    //    - Ordena por _id DESC (usa índice nativo do MongoDB, sem sort pesado em memória)
+    //    - Pula tickets encerrados já migrados em execuções anteriores
+    //    - Insere mensagens em lotes (batch) para máxima velocidade
+    const existingClosedRes = await pool.query<{ legacy_mongo_id: string }>(
+      `SELECT legacy_mongo_id FROM tickets WHERE legacy_mongo_id IS NOT NULL AND status NOT IN ('Atendendo', 'Aguardando')`,
+    );
+    const existingClosedTicketIds = new Set(existingClosedRes.rows.map((r) => r.legacy_mongo_id));
+
+    const totalMongoTickets = await db.collection('tickets').countDocuments();
+    const activeCount = await db
+      .collection('tickets')
+      .countDocuments({ status: { $in: ['Atendendo', 'Aguardando'] } });
+    log.info(
+      `Migrando ${totalMongoTickets} tickets (${activeCount} ativos primeiro, ${existingClosedTicketIds.size} encerrados já existentes no PG)...`,
+    );
+
+    const startedAt = Date.now();
+    let processedCount = 0;
     let ticketCount = 0;
+    let skippedClosedCount = 0;
     let messageCount = 0;
 
-    for await (const t of ticketCursor) {
+    const MSG_BATCH_SIZE = 200;
+    const MSG_COLS = 39;
+
+    const insertMessagesBatch = async (
+      pgTicketId: string,
+      clientId: string,
+      msgs: any[],
+    ): Promise<number> => {
+      if (msgs.length === 0) return 0;
+
+      let insertedInTicket = 0;
+      for (let i = 0; i < msgs.length; i += MSG_BATCH_SIZE) {
+        const chunk = msgs.slice(i, i + MSG_BATCH_SIZE);
+        const values: unknown[] = [];
+        const placeholders: string[] = [];
+
+        for (let idx = 0; idx < chunk.length; idx++) {
+          const m = chunk[idx];
+          const offset = idx * MSG_COLS;
+          const rowPlaceholders: string[] = [];
+          for (let c = 1; c <= MSG_COLS; c++) {
+            rowPlaceholders.push(`$${offset + c}`);
+          }
+          placeholders.push(`(${rowPlaceholders.join(', ')})`);
+
+          values.push(
+            m._id ? String(m._id) : null,
+            pgTicketId,
+            clientId,
+            legacyWhatsAppChannelId,
+            normalizeString(m.messageId),
+            normalizeString(m.tempMessageId),
+            m.message ?? '',
+            m.type || 'text',
+            m.direction || 'inbound',
+            normalizeDate(m.timestamp, new Date()),
+            normalizeString(m.status),
+            Boolean(m.delivered),
+            Boolean(m.read),
+            normalizeString(m.replyToMessageId),
+            Boolean(m.isForwarded),
+            Boolean(m.edited),
+            normalizeDate(m.editedAt, null),
+            Boolean(m.deleted),
+            Boolean(m.hasMedia || m.fileLink),
+            normalizeString(m.fileLink),
+            normalizeString(m.fileName),
+            Number.isFinite(Number(m.width)) ? Number(m.width) : null,
+            Number.isFinite(Number(m.height)) ? Number(m.height) : null,
+            normalizeString(m.notes),
+            normalizeString(m.transferredFrom),
+            normalizeString(m.transferredTo),
+            normalizeString(m.targetUser),
+            m.vcard ? JSON.stringify(m.vcard) : null,
+            m.externalAdReply ? JSON.stringify(m.externalAdReply) : null,
+            m.interactiveData ? JSON.stringify(m.interactiveData) : null,
+            normalizeString(m.botMessageKey),
+            normalizeString(m.transcription),
+            Boolean(m.transcriptionLoading),
+            normalizeString(m.imageAnalysis),
+            Boolean(m.imageAnalysisLoading),
+            normalizeString(m.pdfText),
+            Boolean(m.pdfTextLoading),
+            normalizeString(m.pdfSummary),
+            Boolean(m.pdfSummaryLoading),
+          );
+        }
+
+        await pool.query(
+          `
+          INSERT INTO messages (
+            legacy_mongo_id, ticket_id, client_id, channel_id, wa_message_id, temp_message_id,
+            body, type, direction, timestamp, status, delivered, read,
+            reply_to_wa_message_id, is_forwarded, edited, edited_at, deleted,
+            has_media, file_link, file_name, width, height,
+            notes, transferred_from, transferred_to, target_user,
+            vcard, external_ad_reply, interactive_data, bot_message_key,
+            transcription, transcription_loading, image_analysis, image_analysis_loading,
+            pdf_text, pdf_text_loading, pdf_summary, pdf_summary_loading
+          ) VALUES ${placeholders.join(', ')}
+          ON CONFLICT DO NOTHING
+          `,
+          values,
+        );
+
+        insertedInTicket += chunk.length;
+      }
+
+      return insertedInTicket;
+    };
+
+    const migrateTicketDoc = async (t: any) => {
+      processedCount++;
+      const legacyId = String(t._id);
+      const isActiveStatus = t.status === 'Atendendo' || t.status === 'Aguardando';
+
+      if (!isActiveStatus && existingClosedTicketIds.has(legacyId)) {
+        skippedClosedCount++;
+        return;
+      }
+
       const phone = normalizeString(t.phoneNumber);
       const rawTicketCode = normalizeString(t.ticketId);
       const numericCodeMatch = rawTicketCode?.match(/\d+/);
       const parsedTicketCode = numericCodeMatch ? Number(numericCodeMatch[0]) : null;
-      if (!phone) continue;
+      if (!phone) return;
 
       let clientId = clientIdByPhone.get(phone);
       if (!clientId) {
@@ -380,7 +501,7 @@ async function main() {
           `,
         parsedTicketCode !== null
           ? [
-              String(t._id),
+              legacyId,
               parsedTicketCode,
               clientId,
               legacyWhatsAppChannelId,
@@ -409,7 +530,7 @@ async function main() {
               normalizeDate(t.updatedAt, new Date()),
             ]
           : [
-              String(t._id),
+              legacyId,
               clientId,
               legacyWhatsAppChannelId,
               companyId,
@@ -442,12 +563,15 @@ async function main() {
       ticketIdByCode.set(Number(tRes.rows[0].code), pgTicketId);
       ticketCount++;
 
-      // Etiquetas do ticket
-      for (const labelName of Array.isArray(t.labels) ? t.labels : []) {
-        const cleanLabel = normalizeString(labelName);
+      // Etiquetas do ticket (no Mongo legado, ticket.labels pode guardar ObjectId ou nome)
+      for (const labelRef of Array.isArray(t.labels) ? t.labels : []) {
+        const cleanLabel = normalizeString(labelRef);
         if (!cleanLabel) continue;
-        let labelId = labelIdByName.get(cleanLabel.toLowerCase());
+        let labelId =
+          labelIdByMongoId.get(cleanLabel) ?? labelIdByName.get(cleanLabel.toLowerCase());
         if (!labelId) {
+          // Não cria etiqueta falsa caso seja um ObjectId órfão de etiqueta já excluída no legado
+          if (/^[a-f0-9]{24}$/i.test(cleanLabel)) continue;
           const lRes = await pool.query(
             `INSERT INTO labels (name) VALUES ($1) ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name RETURNING id`,
             [cleanLabel],
@@ -461,90 +585,37 @@ async function main() {
         );
       }
 
-      // Mensagens embutidas -> tabela independente messages
+      // Mensagens embutidas -> tabela independente messages (em lote)
       const msgs = Array.isArray(t.messages) ? t.messages : [];
-      for (const m of msgs) {
-        const legacyMsgId = m._id ? String(m._id) : null;
-        const waMsgId = normalizeString(m.messageId);
+      messageCount += await insertMessagesBatch(pgTicketId, clientId, msgs);
+    };
 
-        const mRes = await pool.query(
-          `
-          INSERT INTO messages (
-            legacy_mongo_id, ticket_id, client_id, channel_id, wa_message_id, temp_message_id,
-            body, type, direction, timestamp, status, delivered, read,
-            reply_to_wa_message_id, is_forwarded, edited, edited_at, deleted,
-            has_media, file_link, file_name, width, height,
-            notes, transferred_from, transferred_to, target_user,
-            vcard, external_ad_reply, interactive_data, bot_message_key,
-            transcription, transcription_loading, image_analysis, image_analysis_loading,
-            pdf_text, pdf_text_loading, pdf_summary, pdf_summary_loading
-          ) VALUES (
-            $1, $2, $3, $4, $5, $6,
-            $7, $8, $9, $10, $11, $12, $13,
-            $14, $15, $16, $17, $18,
-            $19, $20, $21, $22, $23,
-            $24, $25, $26, $27,
-            $28, $29, $30, $31,
-            $32, $33, $34, $35,
-            $36, $37, $38, $39
-          )
-          ON CONFLICT (wa_message_id) DO UPDATE SET
-            body = EXCLUDED.body,
-            edited = EXCLUDED.edited,
-            deleted = EXCLUDED.deleted
-          RETURNING id
-          `,
-          [
-            legacyMsgId,
-            pgTicketId,
-            clientId,
-            legacyWhatsAppChannelId,
-            waMsgId,
-            normalizeString(m.tempMessageId),
-            m.message ?? '',
-            m.type || 'text',
-            m.direction || 'inbound',
-            normalizeDate(m.timestamp, new Date()),
-            normalizeString(m.status),
-            Boolean(m.delivered),
-            Boolean(m.read),
-            normalizeString(m.replyToMessageId),
-            Boolean(m.isForwarded),
-            Boolean(m.edited),
-            normalizeDate(m.editedAt, null),
-            Boolean(m.deleted),
-            Boolean(m.hasMedia || m.fileLink),
-            normalizeString(m.fileLink),
-            normalizeString(m.fileName),
-            Number.isFinite(Number(m.width)) ? Number(m.width) : null,
-            Number.isFinite(Number(m.height)) ? Number(m.height) : null,
-            normalizeString(m.notes),
-            normalizeString(m.transferredFrom),
-            normalizeString(m.transferredTo),
-            normalizeString(m.targetUser),
-            m.vcard ? JSON.stringify(m.vcard) : null,
-            m.externalAdReply ? JSON.stringify(m.externalAdReply) : null,
-            m.interactiveData ? JSON.stringify(m.interactiveData) : null,
-            normalizeString(m.botMessageKey),
-            normalizeString(m.transcription),
-            Boolean(m.transcriptionLoading),
-            normalizeString(m.imageAnalysis),
-            Boolean(m.imageAnalysisLoading),
-            normalizeString(m.pdfText),
-            Boolean(m.pdfTextLoading),
-            normalizeString(m.pdfSummary),
-            Boolean(m.pdfSummaryLoading),
-          ],
+    // 5.1 Primeiro os tickets ativos (aparecem imediatamente no front!)
+    const activeCursor = db
+      .collection('tickets')
+      .find({ status: { $in: ['Atendendo', 'Aguardando'] } })
+      .sort({ _id: -1 });
+    for await (const t of activeCursor) {
+      await migrateTicketDoc(t);
+    }
+    log.success(`Tickets ativos migrados (${ticketCount} tickets, ${messageCount} mensagens). Iniciando histórico...`);
+
+    // 5.2 Demais tickets (mais recentes primeiro, usando índice nativo _id)
+    const historyCursor = db
+      .collection('tickets')
+      .find({ status: { $nin: ['Atendendo', 'Aguardando'] } })
+      .sort({ _id: -1 })
+      .batchSize(100);
+
+    for await (const t of historyCursor) {
+      await migrateTicketDoc(t);
+
+      if (processedCount % 250 === 0 || processedCount === totalMongoTickets) {
+        const pct = totalMongoTickets > 0 ? ((processedCount / totalMongoTickets) * 100).toFixed(1) : '100.0';
+        const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
+        log.info(
+          `Progresso tickets: ${processedCount}/${totalMongoTickets} (${pct}%) | Novos: ${ticketCount} | Pulados: ${skippedClosedCount} | Mensagens: ${messageCount} | ${elapsedSec}s`,
         );
-
-        const pgMessageId = mRes.rows[0].id as string;
-        if (waMsgId) {
-          messageIdByWaId.set(waMsgId, pgMessageId);
-        }
-        if (m.replyToMessageId) {
-          pendingReplies.push({ pgMessageId, replyToWaId: String(m.replyToMessageId) });
-        }
-        messageCount++;
       }
     }
 
@@ -553,21 +624,21 @@ async function main() {
       `SELECT setval(pg_get_serial_sequence('tickets', 'code'), COALESCE((SELECT MAX(code) FROM tickets), 1), true)`,
     );
 
-    // 2ª passada: resolver reply_to_message_id (inclusive cross-ticket!)
-    let resolvedReplies = 0;
-    for (const item of pendingReplies) {
-      const targetPgId = messageIdByWaId.get(item.replyToWaId);
-      if (targetPgId) {
-        await pool.query(
-          `UPDATE messages SET reply_to_message_id = $1 WHERE id = $2 AND reply_to_message_id IS NULL`,
-          [targetPgId, item.pgMessageId],
-        );
-        resolvedReplies++;
-      }
-    }
+    // 2ª passada em SQL puro: resolve todos os reply_to_message_id (inclusive cross-ticket!)
+    const replyRes = await pool.query(
+      `
+      UPDATE messages m
+      SET reply_to_message_id = target.id
+      FROM messages target
+      WHERE m.reply_to_message_id IS NULL
+        AND m.reply_to_wa_message_id IS NOT NULL
+        AND target.wa_message_id = m.reply_to_wa_message_id
+      `,
+    );
+    const resolvedReplies = replyRes.rowCount ?? 0;
 
     log.success(
-      `Tickets migrados: ${ticketCount} | Mensagens desacopladas: ${messageCount} | Replies vinculados (incluindo cross-ticket): ${resolvedReplies}`,
+      `Tickets migrados: ${ticketCount} (pulados: ${skippedClosedCount}) | Mensagens processadas: ${messageCount} | Replies vinculados (incluindo cross-ticket): ${resolvedReplies}`,
     );
 
     // 6. Migrar Quick Replies, Settings (Close Reasons), Business Hours, Bot Messages & Menu

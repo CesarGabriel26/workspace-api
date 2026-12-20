@@ -8,28 +8,33 @@ import updateCompanyController, { updateCompanySchema } from '../usecases/compan
 import setClientCompaniesController, { setClientCompaniesSchema } from '../usecases/company/setClientCompaniesUseCase';
 import listCompanyClientsController, { listCompanyClientsSchema } from '../usecases/company/listCompanyClientsUseCase';
 import listCompanyTicketsController, { listCompanyTicketsSchema } from '../usecases/company/listCompanyTicketsUseCase';
-import technicalSheetController, {
-  companyIdParamSchema,
+import getTechnicalSheetController, {
+  getTechnicalSheetSchema,
+} from '../usecases/company/getTechnicalSheetUseCase';
+import updateTechnicalSheetController, {
   updateTechnicalSheetSchema,
-} from '../usecases/company/technicalSheetUseCase';
+} from '../usecases/company/updateTechnicalSheetUseCase';
+import deactivateCompanyController, {
+  deactivateCompanySchema,
+} from '../usecases/company/deactivateCompanyUseCase';
 
 const router = Router();
 router.get('/', authMiddleware, requestValidator(listCompaniesSchema), listCompaniesController.handle);
 router.post('/', authMiddleware, requestValidator(createCompanySchema), createCompanyController.handle);
 router.get('/:companyId', authMiddleware, requestValidator(getCompanySchema), getCompanyController.handle);
 router.patch('/:companyId', authMiddleware, requestValidator(updateCompanySchema), updateCompanyController.handle);
-router.delete('/:companyId', authMiddleware, requestValidator(companyIdParamSchema), technicalSheetController.deactivate);
+router.delete('/:companyId', authMiddleware, requestValidator(deactivateCompanySchema), deactivateCompanyController.handle);
 router.get(
   '/:companyId/technical-sheet',
   authMiddleware,
-  requestValidator(companyIdParamSchema),
-  technicalSheetController.get,
+  requestValidator(getTechnicalSheetSchema),
+  getTechnicalSheetController.handle,
 );
 router.put(
   '/:companyId/technical-sheet',
   authMiddleware,
   requestValidator(updateTechnicalSheetSchema),
-  technicalSheetController.update,
+  updateTechnicalSheetController.handle,
 );
 router.get('/:companyId/clients', authMiddleware, requestValidator(listCompanyClientsSchema), listCompanyClientsController.handle);
 router.get('/:companyId/tickets', authMiddleware, requestValidator(listCompanyTicketsSchema), listCompanyTicketsController.handle);

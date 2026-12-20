@@ -66,4 +66,14 @@ export const env = {
   mongo: {
     uri: process.env.MONGO_URI || '',
   },
+
+  ai: {
+    providerUrl: (
+      process.env.AI_PROVIDER_URL ||
+      process.env.OPENAI_BASE_URL ||
+      'https://api.openai.com/v1'
+    ).replace(/\/+$/, ''),
+    apiKey: process.env.AI_API_KEY || process.env.OPENAI_API_KEY || '',
+    model: process.env.AI_MODEL || process.env.OPENAI_MODEL || 'gpt-4o-mini',
+  },
 } as const;
