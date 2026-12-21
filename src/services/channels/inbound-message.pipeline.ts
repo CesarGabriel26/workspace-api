@@ -231,8 +231,8 @@ class InboundMessagePipeline {
       savedMessage.fileLink = fileLink;
     }
 
-    // 9. Atualiza ticket (unreadCount + auto-deshibernação)
-    const ticketPatch: Partial<Ticket> = { updatedAt: new Date() };
+    // 9. Atualiza ticket (unreadCount + auto-deshibernação + updated_at)
+    const ticketPatch: Partial<Ticket> = {};
     if (input.direction === 'inbound') {
       ticketPatch.unreadCount = (ticket.unreadCount || 0) + 1;
     }
@@ -243,8 +243,13 @@ class InboundMessagePipeline {
         isHibernated: false,
       });
     }
-    const [updatedTicket] = await ticketRepo.update({ id: ticket.id }, ticketPatch);
-    const currentTicket = updatedTicket || ticket;
+    let currentTicket = ticket;
+    if (Object.keys(ticketPatch).length > 0) {
+      const [updatedTicket] = await ticketRepo.update({ id: ticket.id }, ticketPatch);
+      if (updatedTicket) currentTicket = updatedTicket;
+    }
+    await getPool().query(`UPDATE tickets SET updated_at = NOW() WHERE id = $1`, [ticket.id]);
+    currentTicket.updatedAt = new Date();
 
     // 10. Emite evento em tempo real
     socketEmitter.emitToTickets('message:received', {
