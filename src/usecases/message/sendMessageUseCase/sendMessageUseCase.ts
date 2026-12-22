@@ -1,4 +1,4 @@
-import { getRepository } from '@raymondfox/lite-orm';
+import { getPool, getRepository } from '@raymondfox/lite-orm';
 import { Channel, Client, Message, Ticket, User } from '../../../entities';
 import { env } from '../../../config/env';
 import { uploadObject } from '../../../infra/storage';
@@ -217,7 +217,7 @@ export default class SendMessageUseCase {
     }
 
     // Atualiza updated_at do ticket para subir na fila
-    await ticketRepo.update({ id: ticket.id }, { updatedAt: new Date() });
+    await getPool().query(`UPDATE tickets SET updated_at = NOW() WHERE id = $1`, [ticket.id]);
 
     socketEmitter.emitToTickets('message:received', {
       ticketId: ticket.id,
