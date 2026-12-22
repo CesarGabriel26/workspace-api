@@ -70,6 +70,7 @@ services:
       S3_SECRET_KEY: ${S3_SECRET_KEY:-rustfsadmin}
       S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
       CHAMADOS_CLIENTS_API_URL: ${CHAMADOS_CLIENTS_API_URL:-https://chamados.sunnysoft.com.br/methods/client/get}
+      MONGO_URI: ${MONGO_URI:-}
       AI_PROVIDER_URL: ${AI_PROVIDER_URL:-https://api.openai.com/v1}
       AI_API_KEY: ${AI_API_KEY:-}
       AI_MODEL: ${AI_MODEL:-gpt-4o-mini}
