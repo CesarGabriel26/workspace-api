@@ -100,7 +100,7 @@ jobs:
             API_URL=${{ secrets.API_URL || vars.API_URL || 'http://185.101.104.243:3031' }}
             CORS_ORIGIN=${{ secrets.CORS_ORIGIN || vars.CORS_ORIGIN || '*' }}
             SCHEDULER_ENABLED=${{ secrets.SCHEDULER_ENABLED || vars.SCHEDULER_ENABLED || 'true' }}
-            PGHOST=${{ secrets.PGHOST || vars.PGHOST || 'postgres' }}
+            PGHOST=${{ secrets.PGHOST || vars.PGHOST || 'tanamao_food_db' }}
             PGPORT=${{ secrets.PGPORT || vars.PGPORT || '5432' }}
             PGUSER=${{ secrets.PGUSER || vars.PGUSER || 'postgres' }}
             PGPASSWORD=${{ secrets.PGPASSWORD || vars.PGPASSWORD || 'sunnysoft@1011' }}
@@ -130,6 +130,7 @@ jobs:
             EOF
 
             docker network inspect sunny-workspace-net >/dev/null 2>&1 || docker network create sunny-workspace-net
+            docker network connect sunny-workspace-net tanamao_food_db 2>/dev/null || true
 
             if [ -n "$GHCR_TOKEN" ]; then
               echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin

@@ -1,25 +1,7 @@
-# Sunny Workspace API — Staging/VPS (/apps/cps/workspace/api/docker-compose.yml)
+# Sunny Workspace API — Staging/VPS (~/apps/cps/workspace/api/docker-compose.yml)
+# Reutiliza o Postgres 17 já existente na VPS (container: tanamao_food_db)
 # Requer rede compartilhada: docker network create sunny-workspace-net
 services:
-  postgres:
-    image: postgres:17-alpine
-    container_name: sunny-workspace-pg
-    environment:
-      POSTGRES_USER: ${PGUSER:-postgres}
-      POSTGRES_PASSWORD: ${PGPASSWORD:-sunnysoft@1011}
-      POSTGRES_DB: ${PGDATABASE:-sunny_workspace}
-      TZ: America/Sao_Paulo
-    volumes:
-      - sunny_workspace_pg:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${PGUSER:-postgres} -d ${PGDATABASE:-sunny_workspace}"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    networks:
-      - sunny-workspace-net
-    restart: unless-stopped
-
   rustfs:
     image: rustfs/rustfs:latest
     container_name: sunny-workspace-rustfs
@@ -39,8 +21,6 @@ services:
     image: ${API_IMAGE:-ghcr.io/sunny-soft/sunny-workspace-api:staging}
     container_name: sunny-workspace-api
     depends_on:
-      postgres:
-        condition: service_healthy
       rustfs:
         condition: service_started
     environment:
@@ -50,8 +30,8 @@ services:
       API_URL: ${API_URL:-http://localhost:3031}
       CORS_ORIGIN: ${CORS_ORIGIN:-*}
       SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-true}
-      PGHOST: postgres
-      PGPORT: 5432
+      PGHOST: ${PGHOST:-tanamao_food_db}
+      PGPORT: ${PGPORT:-5432}
       PGUSER: ${PGUSER:-postgres}
       PGPASSWORD: ${PGPASSWORD:-sunnysoft@1011}
       PGDATABASE: ${PGDATABASE:-sunny_workspace}
@@ -84,7 +64,6 @@ services:
     restart: unless-stopped
 
 volumes:
-  sunny_workspace_pg:
   sunny_workspace_rustfs:
 
 networks:
