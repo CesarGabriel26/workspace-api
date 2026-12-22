@@ -173,12 +173,10 @@ export async function queryHydratedInternalChats(userId: string, chatId?: string
       ) AS "unreadCount"
     FROM internal_chats c
     WHERE
-      (
-        (c.is_group = TRUE AND c.group_kind = 'sector')
-        OR EXISTS (
-          SELECT 1 FROM internal_chat_participants p
-          WHERE p.chat_id = c.id AND p.user_id = $1
-        )
+      c.is_group = FALSE
+      AND EXISTS (
+        SELECT 1 FROM internal_chat_participants p
+        WHERE p.chat_id = c.id AND p.user_id = $1
       )
       ${chatId ? 'AND c.id = $2' : ''}
     ORDER BY COALESCE(

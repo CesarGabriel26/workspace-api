@@ -7,6 +7,8 @@ import { workspaceScheduler } from '../services/scheduler/workspace-scheduler.se
 import DevelopmentUseCase from '../usecases/dev-workflow/developmentUseCase';
 import { normalizeDistilledMeeting } from '../usecases/meetings/meeting-distillation.service';
 import MeetingsUseCase from '../usecases/meetings/meetingsUseCase';
+import SearchInternalMessagesUseCase from '../usecases/internal-chat/searchInternalMessagesUseCase/searchInternalMessagesUseCase';
+import InternalGroupsUseCase from '../usecases/internal-groups/internalGroupsUseCase';
 import SearchMessagesUseCase from '../usecases/message/searchMessagesUseCase/searchMessagesUseCase';
 import ReleasePackageUseCase from '../usecases/releases/releasePackageUseCase';
 
@@ -144,6 +146,10 @@ async function main() {
         'workspace_notifications',
         'meetings',
         'meeting_action_items',
+        'internal_groups',
+        'internal_group_channels',
+        'internal_group_messages',
+        'internal_group_channel_reads',
       ];
       const res = await db.query<{ table_name: string }>(
         `SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' AND table_name = ANY($1::text[])`,
@@ -155,7 +161,7 @@ async function main() {
       return `${found.size}/${requiredTables.length} tables verified`;
     });
 
-    // 4. Full-Text Message Search UseCase
+    // 4. Full-Text Message Search UseCase (Atendimento + Chat Interno)
     await runCheck('SearchMessagesUseCase executes full-text query cleanly', async () => {
       const res = await new SearchMessagesUseCase().execute({
         q: 'sistema',
@@ -165,6 +171,38 @@ async function main() {
       assert.ok(Array.isArray(res.items), 'items must be an array');
       assert.strictEqual(typeof res.pagination.totalItems, 'number');
       return `${res.pagination.totalItems} matches found`;
+    });
+
+    await runCheck('SearchInternalMessagesUseCase executes scoped search cleanly', async () => {
+      const userRes = await db.query<{ id: string }>(`SELECT id FROM users LIMIT 1`);
+      const viewerId = userRes.rows[0]?.id || '00000000-0000-0000-0000-000000000000';
+      const res = await new SearchInternalMessagesUseCase().execute(viewerId, {
+        q: 'a',
+        page: 1,
+        pageSize: 5,
+      });
+      assert.ok(Array.isArray(res.items), 'items must be an array');
+      assert.strictEqual(typeof res.pagination.totalItems, 'number');
+      return `${res.pagination.totalItems} internal DM matches found`;
+    });
+
+    await runCheck('InternalGroupsUseCase lists public servers, channels & searches cleanly', async () => {
+      const userRes = await db.query<{ id: string; username: string; department: string; role: string }>(
+        `SELECT id, username, department, role FROM users LIMIT 1`,
+      );
+      const u = userRes.rows[0];
+      const actor = {
+        userId: u?.id || '00000000-0000-0000-0000-000000000000',
+        username: u?.username || 'smoke',
+        department: u?.department || 'Suporte',
+        role: u?.role || 'admin',
+      };
+      const uc = new InternalGroupsUseCase();
+      const groups = await uc.listGroups(actor.userId, actor.role === 'admin');
+      assert.ok(Array.isArray(groups) && groups.length > 0, 'Expected seeded public servers');
+      const searchRes = await uc.searchMessages(actor, { q: 'a', page: 1, pageSize: 5 });
+      assert.ok(Array.isArray(searchRes.items));
+      return `${groups.length} servers, ${groups.reduce((s: number, g: any) => s + g.channels.length, 0)} channels`;
     });
 
     // 5. Refactored DevelopmentUseCase.list

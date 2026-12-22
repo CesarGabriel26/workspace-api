@@ -19,7 +19,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV TZ=America/Sao_Paulo
 
-RUN apk add --no-cache tzdata curl
+RUN apk add --no-cache tzdata curl ffmpeg
 
 COPY package.json package-lock.json ./
 COPY libs ./libs

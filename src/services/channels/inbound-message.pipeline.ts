@@ -299,12 +299,19 @@ class InboundMessagePipeline {
 
     let client: Client | null = identity ? await clientRepo.findById(identity.clientId) : null;
 
+    const resolvedLid =
+      input.identityType === 'whatsapp_lid'
+        ? input.externalId
+        : input.secondaryIdentity?.identityType === 'whatsapp_lid'
+          ? input.secondaryIdentity.externalId
+          : null;
+
     // Fallback por phone / lid / email (unifica cliente entre canais)
     if (!client && input.phone) {
       client = await clientRepo.findOne({ filters: { phone: input.phone } });
     }
-    if (!client && input.secondaryIdentity?.identityType === 'whatsapp_lid') {
-      client = await clientRepo.findOne({ filters: { lid: input.secondaryIdentity.externalId } });
+    if (!client && resolvedLid) {
+      client = await clientRepo.findOne({ filters: { lid: resolvedLid } });
     }
     if (!client && input.email) {
       client = await clientRepo.findOne({ filters: { email: input.email.trim().toLowerCase() } });
@@ -313,7 +320,7 @@ class InboundMessagePipeline {
     if (!client) {
       client = await clientRepo.insert({
         phone: input.phone ?? null,
-        lid: input.secondaryIdentity?.identityType === 'whatsapp_lid' ? input.secondaryIdentity.externalId : null,
+        lid: resolvedLid,
         email: input.email?.trim().toLowerCase() || null,
         name: input.contactName?.trim() || input.pushname?.trim() || input.phone || input.email || 'Visitante',
         pushname: input.pushname?.trim() || '',
@@ -330,11 +337,8 @@ class InboundMessagePipeline {
       }
       if (!client.phone && input.phone) patch.phone = input.phone;
       if (!client.email && input.email) patch.email = input.email.trim().toLowerCase();
-      if (
-        input.secondaryIdentity?.identityType === 'whatsapp_lid' &&
-        !client.lid
-      ) {
-        patch.lid = input.secondaryIdentity.externalId;
+      if (resolvedLid && !client.lid) {
+        patch.lid = resolvedLid;
       }
       if (Object.keys(patch).length > 0) {
         const [updated] = await clientRepo.update({ id: client.id }, patch);

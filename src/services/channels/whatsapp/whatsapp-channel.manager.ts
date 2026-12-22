@@ -660,8 +660,9 @@ class WhatsAppChannelManager implements ChannelAdapter {
 
     const status = item.update?.status as number | undefined;
     if (typeof status === 'number') {
+      // Baileys WAMessageStatus: ERROR=0, PENDING=1, SERVER_ACK=2, DELIVERY_ACK=3, READ=4, PLAYED=5
       const mapped =
-        status >= 3 ? 'read' : status === 2 ? 'delivered' : status === 1 ? 'sent' : null;
+        status >= 4 ? 'read' : status === 3 ? 'delivered' : status === 2 ? 'sent' : null;
       if (mapped) {
         await inboundMessagePipeline.handleMessageStatusUpdate({
           channelId: instance.channelId,
@@ -681,7 +682,14 @@ class WhatsAppChannelManager implements ChannelAdapter {
       });
     }
 
-    const targetRaw = payload.client.lid || payload.client.phone || payload.ticket.phoneNumber;
+    const fallbackContactId =
+      payload.ticket.contactIdentifier &&
+      (payload.ticket.contactIdentifier.includes('@') ||
+        /^\d{10,15}$/.test(payload.ticket.contactIdentifier.replace(/\D/g, '')))
+        ? payload.ticket.contactIdentifier
+        : null;
+    const targetRaw =
+      payload.client.lid || payload.client.phone || payload.ticket.phoneNumber || fallbackContactId;
     if (!targetRaw) {
       throw Object.assign(new Error('Cliente não possui telefone ou LID vinculado para WhatsApp.'), {
         status: 400,
@@ -711,6 +719,8 @@ class WhatsAppChannelManager implements ChannelAdapter {
 
       if (type === 'image') {
         content = { image: payload.mediaBuffer, mimetype: mime, caption };
+      } else if (type === 'sticker') {
+        content = { sticker: payload.mediaBuffer };
       } else if (type === 'video') {
         content = { video: payload.mediaBuffer, mimetype: mime, caption };
       } else if (type === 'ptt' || type === 'audio') {

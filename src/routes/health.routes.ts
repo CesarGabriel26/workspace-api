@@ -4,6 +4,7 @@ import { getPool } from '@raymondfox/lite-orm';
 import { env } from '../config/env';
 import { getDatabaseHealthStatus } from '../infra/database';
 import { getStorageHealthStatus } from '../infra/storage';
+import { whatsappChannelManager } from '../services/channels/whatsapp/whatsapp-channel.manager';
 import { workspaceScheduler } from '../services/scheduler/workspace-scheduler.service';
 
 const router = Router();
@@ -30,18 +31,26 @@ router.get(
         critical: false,
         timeoutMs: 3000,
         check: async () => {
-          const res = await getPool().query<{ total: string; connected: string }>(
-            `SELECT
-               COUNT(*)::text AS total,
-               COUNT(*) FILTER (WHERE status = 'connected')::text AS connected
+          const res = await getPool().query<{ id: string; type: string }>(
+            `SELECT id, type
              FROM channels
              WHERE is_active = TRUE`,
           );
-          const total = Number(res.rows[0]?.total || 0);
-          const connected = Number(res.rows[0]?.connected || 0);
+          const waStatuses = new Map(
+            whatsappChannelManager.getAllStatuses().map((s) => [s.channelId, s.status]),
+          );
+          const whatsappChannels = res.rows.filter((c) => c.type === 'whatsapp');
+          const connectedWhatsapp = whatsappChannels.filter(
+            (c) => waStatuses.get(c.id) === 'connected',
+          ).length;
+
           return {
             status: 'UP' as const,
-            details: { activeChannels: total, connectedChannels: connected },
+            details: {
+              activeChannels: res.rows.length,
+              whatsappChannels: whatsappChannels.length,
+              connectedWhatsapp,
+            },
           };
         },
       },

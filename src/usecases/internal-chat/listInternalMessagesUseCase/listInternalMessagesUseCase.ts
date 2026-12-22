@@ -51,12 +51,14 @@ export default class ListInternalMessagesUseCase {
           'body', rm.body,
           'type', rm.type,
           'senderId', rm.sender_id,
+          'senderName', COALESCE(ru.username, 'Equipe'),
           'deleted', rm.deleted,
           'fileName', rm.file_name
         ) ELSE NULL END AS "replyToMessage"
       FROM internal_messages m
       LEFT JOIN users u ON u.id = m.sender_id
       LEFT JOIN internal_messages rm ON rm.id = m.reply_to_message_id
+      LEFT JOIN users ru ON ru.id = rm.sender_id
       WHERE m.chat_id = $1
         ${beforeTs ? 'AND m.timestamp < $3' : ''}
       ORDER BY m.timestamp DESC, m.id DESC

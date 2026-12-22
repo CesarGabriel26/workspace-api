@@ -1,5 +1,6 @@
 import { execFile } from 'child_process';
 import { randomUUID } from 'crypto';
+import { existsSync } from 'fs';
 import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
@@ -23,6 +24,12 @@ export interface TranscriptionResult {
 }
 
 function getFfmpegBinary(): string | null {
+  if (process.env.FFMPEG_PATH && existsSync(process.env.FFMPEG_PATH)) {
+    return process.env.FFMPEG_PATH;
+  }
+  for (const sysPath of ['/usr/bin/ffmpeg', '/usr/local/bin/ffmpeg']) {
+    if (existsSync(sysPath)) return sysPath;
+  }
   return typeof ffmpegPath === 'string' && ffmpegPath.length > 0 ? ffmpegPath : null;
 }
 

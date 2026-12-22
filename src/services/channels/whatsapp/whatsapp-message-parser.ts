@@ -14,6 +14,12 @@ import {
 import { ExternalAdReplyData, InteractiveData, VCardContact } from '../../../entities';
 
 const ffmpegPath: string | null = (() => {
+  if (process.env.FFMPEG_PATH && fs.existsSync(process.env.FFMPEG_PATH)) {
+    return process.env.FFMPEG_PATH;
+  }
+  for (const sysPath of ['/usr/bin/ffmpeg', '/usr/local/bin/ffmpeg']) {
+    if (fs.existsSync(sysPath)) return sysPath;
+  }
   try {
     return require('ffmpeg-static') as string;
   } catch {

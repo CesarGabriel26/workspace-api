@@ -10,6 +10,7 @@ export * from './ticket.entity';
 export * from './message.entity';
 export * from './raw-message.entity';
 export * from './internal-chat.entity';
+export * from './internal-group.entity';
 export * from './task.entity';
 export * from './settings.entity';
 export * from './ai-chat.entity';

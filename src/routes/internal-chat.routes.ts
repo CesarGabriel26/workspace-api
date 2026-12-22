@@ -30,11 +30,19 @@ import markInternalChatReadController, {
 import getInternalMessageMediaController, {
   getInternalMessageMediaSchema,
 } from '../usecases/internal-chat/getInternalMessageMediaUseCase';
+import searchInternalMessagesController, {
+  searchInternalMessagesSchema,
+} from '../usecases/internal-chat/searchInternalMessagesUseCase';
 
 const router = Router();
 router.use(authMiddleware);
 
 router.get('/chats', listInternalChatsController.handle);
+router.get(
+  '/messages/search',
+  requestValidator(searchInternalMessagesSchema),
+  searchInternalMessagesController.handle,
+);
 router.post('/direct', requestValidator(startDirectChatSchema), startDirectChatController.handle);
 router.post('/groups', requestValidator(createInternalGroupSchema), createInternalGroupController.handle);
 router.patch('/groups/:chatId', requestValidator(updateInternalGroupSchema), updateInternalGroupController.handle);
