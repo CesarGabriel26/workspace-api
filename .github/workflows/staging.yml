@@ -21,8 +21,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-    outputs:
-      image_ref: ${{ steps.image.outputs.ref }}
 
     steps:
       - name: Checkout repository
@@ -30,10 +28,7 @@ jobs:
 
       - name: Set lowercase image name
         id: image
-        run: |
-          LOWER_NAME=$(echo "${{ env.IMAGE_NAME }}" | tr '[:upper:]' '[:lower:]')
-          echo "name=${LOWER_NAME}" >> "$GITHUB_OUTPUT"
-          echo "ref=${{ env.REGISTRY }}/${LOWER_NAME}:staging" >> "$GITHUB_OUTPUT"
+        run: echo "name=$(echo '${{ env.IMAGE_NAME }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -70,133 +65,62 @@ jobs:
     name: Deploy workspace-api to Staging VPS
     needs: build-and-push
     runs-on: ubuntu-latest
+    environment: staging
     permissions:
       contents: read
       packages: read
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Encode docker-compose for transfer
-        run: |
-          echo "COMPOSE_B64=$(base64 -w0 docker-compose.prod.yml)" >> "$GITHUB_ENV"
-
       - name: Deploy via SSH
         uses: appleboy/ssh-action@v1.2.0
         env:
-          COMPOSE_B64: ${{ env.COMPOSE_B64 }}
-          API_IMAGE: ${{ needs.build-and-push.outputs.image_ref }}
-          GHCR_USER: ${{ vars.GHCR_USER || github.actor }}
+          GHCR_USER: ${{ github.actor }}
           GHCR_TOKEN: ${{ secrets.GHCR_PAT || secrets.GITHUB_TOKEN }}
-          ENV_PORT: ${{ vars.PORT || '' }}
-          ENV_API_URL: ${{ vars.API_URL || '' }}
-          ENV_CORS_ORIGIN: ${{ vars.CORS_ORIGIN || '' }}
-          ENV_PGUSER: ${{ secrets.PGUSER || vars.PGUSER || '' }}
-          ENV_PGPASSWORD: ${{ secrets.PGPASSWORD || '' }}
-          ENV_PGDATABASE: ${{ vars.PGDATABASE || '' }}
-          ENV_JWT_SECRET: ${{ secrets.JWT_SECRET || '' }}
-          ENV_JWT_EXPIRES_IN: ${{ vars.JWT_EXPIRES_IN || '' }}
-          ENV_WHATSAPP_AUTO_CONNECT: ${{ vars.WHATSAPP_AUTO_CONNECT || '' }}
-          ENV_BAILEYS_LOG_LEVEL: ${{ vars.BAILEYS_LOG_LEVEL || '' }}
-          ENV_STORAGE_ENABLED: ${{ vars.STORAGE_ENABLED || '' }}
-          ENV_S3_ENDPOINT: ${{ vars.S3_ENDPOINT || '' }}
-          ENV_S3_REGION: ${{ vars.S3_REGION || '' }}
-          ENV_S3_BUCKET: ${{ vars.S3_BUCKET || '' }}
-          ENV_S3_ACCESS_KEY: ${{ secrets.S3_ACCESS_KEY || vars.S3_ACCESS_KEY || '' }}
-          ENV_S3_SECRET_KEY: ${{ secrets.S3_SECRET_KEY || '' }}
-          ENV_S3_FORCE_PATH_STYLE: ${{ vars.S3_FORCE_PATH_STYLE || '' }}
-          ENV_CHAMADOS_CLIENTS_API_URL: ${{ vars.CHAMADOS_CLIENTS_API_URL || '' }}
-          ENV_AI_PROVIDER_URL: ${{ vars.AI_PROVIDER_URL || '' }}
-          ENV_AI_API_KEY: ${{ secrets.AI_API_KEY || '' }}
-          ENV_AI_MODEL: ${{ vars.AI_MODEL || '' }}
-          ENV_AI_STT_PROVIDER_URL: ${{ vars.AI_STT_PROVIDER_URL || '' }}
-          ENV_AI_STT_API_KEY: ${{ secrets.AI_STT_API_KEY || '' }}
-          ENV_AI_STT_MODEL: ${{ vars.AI_STT_MODEL || '' }}
         with:
           host: ${{ secrets.SSH_HOST || vars.SSH_HOST }}
           username: ${{ secrets.SSH_USER || vars.SSH_USER }}
           port: ${{ secrets.SSH_PORT || vars.SSH_PORT || 22 }}
           key: ${{ secrets.SSH_PRIVATE_KEY || secrets.SSH_KEY }}
-          envs: COMPOSE_B64,API_IMAGE,GHCR_USER,GHCR_TOKEN,ENV_PORT,ENV_API_URL,ENV_CORS_ORIGIN,ENV_PGUSER,ENV_PGPASSWORD,ENV_PGDATABASE,ENV_JWT_SECRET,ENV_JWT_EXPIRES_IN,ENV_WHATSAPP_AUTO_CONNECT,ENV_BAILEYS_LOG_LEVEL,ENV_STORAGE_ENABLED,ENV_S3_ENDPOINT,ENV_S3_REGION,ENV_S3_BUCKET,ENV_S3_ACCESS_KEY,ENV_S3_SECRET_KEY,ENV_S3_FORCE_PATH_STYLE,ENV_CHAMADOS_CLIENTS_API_URL,ENV_AI_PROVIDER_URL,ENV_AI_API_KEY,ENV_AI_MODEL,ENV_AI_STT_PROVIDER_URL,ENV_AI_STT_API_KEY,ENV_AI_STT_MODEL
+          envs: GHCR_USER,GHCR_TOKEN
           script: |
             set -euo pipefail
 
-            DEPLOY_DIR="$HOME/sunny-workspace/api"
-            mkdir -p "$DEPLOY_DIR"
-            cd "$DEPLOY_DIR"
+            cd ~/apps/cps/workspace/api
 
-            printf '%s' "$COMPOSE_B64" | base64 -d > docker-compose.yml
-            touch .env
-
-            upsert_env() {
-              key="$1"
-              val="$2"
-              [ -z "$val" ] && return 0
-              grep -v "^${key}=" .env > .env.tmp || true
-              mv .env.tmp .env
-              printf '%s=%s\n' "$key" "$val" >> .env
-            }
-
-            ensure_default() {
-              key="$1"
-              val="$2"
-              if ! grep -q "^${key}=" .env; then
-                printf '%s=%s\n' "$key" "$val" >> .env
-              fi
-            }
-
-            # Imagem sempre atualizada para o build atual
-            upsert_env "API_IMAGE" "$API_IMAGE"
-
-            # Defaults seguros para o primeiro deploy em staging (preserva edições manuais na VPS)
-            ensure_default "NODE_ENV" "production"
-            ensure_default "PORT" "3031"
-            ensure_default "CORS_ORIGIN" "*"
-            ensure_default "PGUSER" "postgres"
-            ensure_default "PGPASSWORD" "sunnysoft@1011"
-            ensure_default "PGDATABASE" "sunny_workspace"
-            ensure_default "RUN_MIGRATIONS_ON_STARTUP" "true"
-            ensure_default "WHATSAPP_AUTO_CONNECT" "true"
-            ensure_default "BAILEYS_LOG_LEVEL" "warn"
-            ensure_default "STORAGE_ENABLED" "true"
-            ensure_default "S3_ENDPOINT" "http://rustfs:9000"
-            ensure_default "S3_REGION" "us-east-1"
-            ensure_default "S3_BUCKET" "sunny-workspace"
-            ensure_default "S3_ACCESS_KEY" "rustfsadmin"
-            ensure_default "S3_SECRET_KEY" "rustfsadmin"
-            ensure_default "S3_FORCE_PATH_STYLE" "true"
-            ensure_default "SCHEDULER_ENABLED" "true"
-            if ! grep -q "^JWT_SECRET=" .env; then
-              RAND_JWT=$(openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
-              printf 'JWT_SECRET=%s\n' "$RAND_JWT" >> .env
-            fi
-
-            # Sobrescreve apenas variáveis/secrets explicitamente definidas no GitHub
-            upsert_env "PORT" "$ENV_PORT"
-            upsert_env "API_URL" "$ENV_API_URL"
-            upsert_env "CORS_ORIGIN" "$ENV_CORS_ORIGIN"
-            upsert_env "PGUSER" "$ENV_PGUSER"
-            upsert_env "PGPASSWORD" "$ENV_PGPASSWORD"
-            upsert_env "PGDATABASE" "$ENV_PGDATABASE"
-            upsert_env "JWT_SECRET" "$ENV_JWT_SECRET"
-            upsert_env "JWT_EXPIRES_IN" "$ENV_JWT_EXPIRES_IN"
-            upsert_env "WHATSAPP_AUTO_CONNECT" "$ENV_WHATSAPP_AUTO_CONNECT"
-            upsert_env "BAILEYS_LOG_LEVEL" "$ENV_BAILEYS_LOG_LEVEL"
-            upsert_env "STORAGE_ENABLED" "$ENV_STORAGE_ENABLED"
-            upsert_env "S3_ENDPOINT" "$ENV_S3_ENDPOINT"
-            upsert_env "S3_REGION" "$ENV_S3_REGION"
-            upsert_env "S3_BUCKET" "$ENV_S3_BUCKET"
-            upsert_env "S3_ACCESS_KEY" "$ENV_S3_ACCESS_KEY"
-            upsert_env "S3_SECRET_KEY" "$ENV_S3_SECRET_KEY"
-            upsert_env "S3_FORCE_PATH_STYLE" "$ENV_S3_FORCE_PATH_STYLE"
-            upsert_env "CHAMADOS_CLIENTS_API_URL" "$ENV_CHAMADOS_CLIENTS_API_URL"
-            upsert_env "AI_PROVIDER_URL" "$ENV_AI_PROVIDER_URL"
-            upsert_env "AI_API_KEY" "$ENV_AI_API_KEY"
-            upsert_env "AI_MODEL" "$ENV_AI_MODEL"
-            upsert_env "AI_STT_PROVIDER_URL" "$ENV_AI_STT_PROVIDER_URL"
-            upsert_env "AI_STT_API_KEY" "$ENV_AI_STT_API_KEY"
-            upsert_env "AI_STT_MODEL" "$ENV_AI_STT_MODEL"
+            cat << 'EOF' > .env
+            NODE_ENV=${{ secrets.NODE_ENV || vars.NODE_ENV || 'production' }}
+            PORT=${{ secrets.PORT || vars.PORT || '3031' }}
+            API_URL=${{ secrets.API_URL || vars.API_URL || 'http://185.101.104.243:3031' }}
+            CORS_ORIGIN=${{ secrets.CORS_ORIGIN || vars.CORS_ORIGIN || '*' }}
+            SCHEDULER_ENABLED=${{ secrets.SCHEDULER_ENABLED || vars.SCHEDULER_ENABLED || 'true' }}
+            PGHOST=${{ secrets.PGHOST || vars.PGHOST || 'postgres' }}
+            PGPORT=${{ secrets.PGPORT || vars.PGPORT || '5432' }}
+            PGUSER=${{ secrets.PGUSER || vars.PGUSER || 'postgres' }}
+            PGPASSWORD=${{ secrets.PGPASSWORD || vars.PGPASSWORD || 'sunnysoft@1011' }}
+            PGDATABASE=${{ secrets.PGDATABASE || vars.PGDATABASE || 'sunny_workspace' }}
+            PGSSL=${{ secrets.PGSSL || vars.PGSSL || 'false' }}
+            PG_POOL_MAX=${{ secrets.PG_POOL_MAX || vars.PG_POOL_MAX || '20' }}
+            RUN_MIGRATIONS_ON_STARTUP=${{ secrets.RUN_MIGRATIONS_ON_STARTUP || vars.RUN_MIGRATIONS_ON_STARTUP || 'true' }}
+            JWT_SECRET=${{ secrets.JWT_SECRET || vars.JWT_SECRET }}
+            JWT_EXPIRES_IN=${{ secrets.JWT_EXPIRES_IN || vars.JWT_EXPIRES_IN || '7d' }}
+            WHATSAPP_AUTO_CONNECT=${{ secrets.WHATSAPP_AUTO_CONNECT || vars.WHATSAPP_AUTO_CONNECT || 'true' }}
+            BAILEYS_LOG_LEVEL=${{ secrets.BAILEYS_LOG_LEVEL || vars.BAILEYS_LOG_LEVEL || 'warn' }}
+            STORAGE_ENABLED=${{ secrets.STORAGE_ENABLED || vars.STORAGE_ENABLED || 'true' }}
+            S3_ENDPOINT=${{ secrets.S3_ENDPOINT || vars.S3_ENDPOINT || 'http://rustfs:9000' }}
+            S3_REGION=${{ secrets.S3_REGION || vars.S3_REGION || 'us-east-1' }}
+            S3_BUCKET=${{ secrets.S3_BUCKET || vars.S3_BUCKET || 'sunny-workspace' }}
+            S3_ACCESS_KEY=${{ secrets.S3_ACCESS_KEY || vars.S3_ACCESS_KEY || 'rustfsadmin' }}
+            S3_SECRET_KEY=${{ secrets.S3_SECRET_KEY || vars.S3_SECRET_KEY || 'rustfsadmin' }}
+            S3_FORCE_PATH_STYLE=${{ secrets.S3_FORCE_PATH_STYLE || vars.S3_FORCE_PATH_STYLE || 'true' }}
+            CHAMADOS_CLIENTS_API_URL=${{ secrets.CHAMADOS_CLIENTS_API_URL || vars.CHAMADOS_CLIENTS_API_URL || 'https://chamados.sunnysoft.com.br/methods/client/get' }}
+            MONGO_URI=${{ secrets.MONGO_URI || vars.MONGO_URI }}
+            AI_PROVIDER_URL=${{ secrets.AI_PROVIDER_URL || vars.AI_PROVIDER_URL || 'https://api.openai.com/v1' }}
+            AI_API_KEY=${{ secrets.AI_API_KEY || vars.AI_API_KEY }}
+            AI_MODEL=${{ secrets.AI_MODEL || vars.AI_MODEL || 'gpt-4o-mini' }}
+            AI_STT_PROVIDER_URL=${{ secrets.AI_STT_PROVIDER_URL || vars.AI_STT_PROVIDER_URL }}
+            AI_STT_API_KEY=${{ secrets.AI_STT_API_KEY || vars.AI_STT_API_KEY }}
+            AI_STT_MODEL=${{ secrets.AI_STT_MODEL || vars.AI_STT_MODEL }}
+            EOF
 
             docker network inspect sunny-workspace-net >/dev/null 2>&1 || docker network create sunny-workspace-net
 
@@ -207,6 +131,4 @@ jobs:
             docker compose pull api
             docker compose up -d --remove-orphans
             docker image prune -f
-
-            echo "=== Status dos containers ==="
             docker compose ps

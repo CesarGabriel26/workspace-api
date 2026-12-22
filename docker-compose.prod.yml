@@ -1,6 +1,5 @@
-# Ambiente de produção/staging: PostgreSQL + RustFS (S3) + API
-# Rede compartilhada com o container web (Nginx):
-#   docker network create sunny-workspace-net
+# Sunny Workspace API — Staging/VPS (/apps/cps/workspace/api/docker-compose.yml)
+# Requer rede compartilhada: docker network create sunny-workspace-net
 services:
   postgres:
     image: postgres:17
@@ -10,8 +9,6 @@ services:
       POSTGRES_PASSWORD: ${PGPASSWORD:-sunnysoft@1011}
       POSTGRES_DB: ${PGDATABASE:-sunny_workspace}
       TZ: America/Sao_Paulo
-    ports:
-      - "${PG_BIND_HOST:-127.0.0.1}:${PGPORT:-5432}:5432"
     volumes:
       - sunny_workspace_pg:/var/lib/postgresql/data
     healthcheck:
@@ -39,10 +36,7 @@ services:
     restart: unless-stopped
 
   api:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: ${API_IMAGE:-sunny-workspace-api}
+    image: ${API_IMAGE:-ghcr.io/cesargabriel26/workspace-api:staging}
     container_name: sunny-workspace-api
     depends_on:
       postgres:
@@ -64,7 +58,7 @@ services:
       PGSSL: ${PGSSL:-false}
       PG_POOL_MAX: ${PG_POOL_MAX:-20}
       RUN_MIGRATIONS_ON_STARTUP: ${RUN_MIGRATIONS_ON_STARTUP:-true}
-      JWT_SECRET: ${JWT_SECRET:-change-me-in-production}
+      JWT_SECRET: ${JWT_SECRET:-change-me-in-staging}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
       WHATSAPP_AUTO_CONNECT: ${WHATSAPP_AUTO_CONNECT:-true}
       BAILEYS_LOG_LEVEL: ${BAILEYS_LOG_LEVEL:-warn}
