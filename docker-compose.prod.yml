@@ -36,7 +36,7 @@ services:
     restart: unless-stopped
 
   api:
-    image: ${API_IMAGE:-ghcr.io/cesargabriel26/workspace-api:staging}
+    image: ${API_IMAGE:-ghcr.io/sunny-soft/sunny-workspace-api:staging}
     container_name: sunny-workspace-api
     depends_on:
       postgres:
