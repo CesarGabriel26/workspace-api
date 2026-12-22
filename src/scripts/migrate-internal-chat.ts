@@ -7,9 +7,13 @@ import logger from '../logger';
 
 const log = logger.scope('InternalChatETL');
 
+function stripInvalidPgChars(value: string): string {
+  return value.replace(/\u0000/g, '').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
+}
+
 function normalizeString(value: unknown): string | null {
   if (value === null || value === undefined) return null;
-  const trimmed = String(value).trim();
+  const trimmed = stripInvalidPgChars(String(value)).trim();
   return trimmed.length > 0 ? trimmed : null;
 }
 
@@ -176,7 +180,7 @@ export async function migrateInternalChats(db: Db, pool: Pool): Promise<void> {
             pgChatId,
             senderId,
             receiverId,
-            m.message ?? '',
+            m.message !== null && m.message !== undefined ? stripInvalidPgChars(String(m.message)) : '',
             normalizeString(m.type) || 'text',
             normalizeString(m.direction),
             normalizeDate(m.timestamp, updatedAt),

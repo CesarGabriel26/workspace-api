@@ -8,9 +8,32 @@ import { migrateInternalChats } from './migrate-internal-chat';
 
 const log = logger.scope('MongoETL');
 
+function stripInvalidPgChars(value: string): string {
+  // PostgreSQL UTF-8 / JSONB rejeita bytes NUL (\u0000) e surrogate pairs soltos
+  return value.replace(/\u0000/g, '').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '');
+}
+
+function sanitizeText(value: unknown, fallback = ''): string {
+  if (value === null || value === undefined) return fallback;
+  return stripInvalidPgChars(String(value));
+}
+
+function sanitizeJsonString(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  try {
+    return JSON.stringify(value)
+      .replace(/\\u0000/gi, '')
+      .replace(/\u0000/g, '')
+      .replace(/\\u[dD][89aAbB][0-9a-fA-F]{2}(?!\\u[dD][c-fC-F][0-9a-fA-F]{2})/g, '')
+      .replace(/(?<!\\u[dD][89aAbB][0-9a-fA-F]{2})\\u[dD][c-fC-F][0-9a-fA-F]{2}/g, '');
+  } catch {
+    return null;
+  }
+}
+
 function normalizeString(value: unknown): string | null {
   if (value === null || value === undefined) return null;
-  const trimmed = String(value).trim();
+  const trimmed = stripInvalidPgChars(String(value)).trim();
   return trimmed.length > 0 ? trimmed : null;
 }
 
@@ -106,9 +129,9 @@ async function main() {
         `,
         [
           legacyId,
-          u.username,
+          sanitizeText(u.username, ''),
           normalizeString(u.email)?.toLowerCase() || null,
-          u.password || '',
+          sanitizeText(u.password, ''),
           deptId,
           dept,
           Boolean(u.signatureEnabled),
@@ -247,9 +270,9 @@ async function main() {
           String(c._id),
           phone,
           normalizeString(c.lid),
-          c.name || '',
-          c.pushname || '',
-          c.profilePicUrl || '',
+          sanitizeText(c.name, ''),
+          sanitizeText(c.pushname, ''),
+          sanitizeText(c.profilePicUrl, ''),
           Boolean(c.nameManuallyUpdated),
         ],
       );
@@ -370,9 +393,9 @@ async function main() {
             legacyWhatsAppChannelId,
             normalizeString(m.messageId),
             normalizeString(m.tempMessageId),
-            m.message ?? '',
-            m.type || 'text',
-            m.direction || 'inbound',
+            sanitizeText(m.message, ''),
+            normalizeString(m.type) || 'text',
+            normalizeString(m.direction) || 'inbound',
             normalizeDate(m.timestamp, new Date()),
             normalizeString(m.status),
             Boolean(m.delivered),
@@ -391,9 +414,9 @@ async function main() {
             normalizeString(m.transferredFrom),
             normalizeString(m.transferredTo),
             normalizeString(m.targetUser),
-            m.vcard ? JSON.stringify(m.vcard) : null,
-            m.externalAdReply ? JSON.stringify(m.externalAdReply) : null,
-            m.interactiveData ? JSON.stringify(m.interactiveData) : null,
+            sanitizeJsonString(m.vcard),
+            sanitizeJsonString(m.externalAdReply),
+            sanitizeJsonString(m.interactiveData),
             normalizeString(m.botMessageKey),
             normalizeString(m.transcription),
             Boolean(m.transcriptionLoading),
@@ -706,10 +729,10 @@ async function main() {
         `,
         [
           String(qr._id),
-          String(qr.shortcut).trim().toLowerCase(),
-          qr.title || '',
-          qr.message || '',
-          qr.createdBy || 'system',
+          normalizeString(qr.shortcut)!.toLowerCase(),
+          sanitizeText(qr.title, ''),
+          sanitizeText(qr.message, ''),
+          normalizeString(qr.createdBy) || 'system',
           normalizeString(qr.updatedBy),
           normalizeDate(qr.createdAt, new Date()),
           normalizeDate(qr.updatedAt, new Date()),
@@ -751,9 +774,9 @@ async function main() {
         [
           String(bm._id),
           bm.key,
-          bm.content || '',
+          sanitizeText(bm.content, ''),
           bm.isEnabled ?? true,
-          bm.updatedBy || 'system',
+          normalizeString(bm.updatedBy) || 'system',
           normalizeDate(bm.createdAt, new Date()),
           normalizeDate(bm.updatedAt, new Date()),
         ],
@@ -779,13 +802,13 @@ async function main() {
         `,
         [
           String(opt._id),
-          String(opt.option).trim(),
-          opt.label || '',
-          opt.department || 'Suporte',
-          opt.replyContent || '',
+          normalizeString(opt.option)!,
+          sanitizeText(opt.label, ''),
+          normalizeString(opt.department) || 'Suporte',
+          sanitizeText(opt.replyContent, ''),
           Number(opt.order) || 0,
           opt.isEnabled ?? true,
-          opt.updatedBy || 'system',
+          normalizeString(opt.updatedBy) || 'system',
           normalizeDate(opt.createdAt, new Date()),
           normalizeDate(opt.updatedAt, new Date()),
         ],
@@ -837,6 +860,9 @@ async function main() {
         }
         if (!parsedPayload || typeof parsedPayload !== 'object') continue;
 
+        const cleanJson = sanitizeJsonString(parsedPayload);
+        if (!cleanJson) continue;
+
         const createdAt = normalizeDate(rawDoc.createdAt, new Date())!;
         const expiresAt = new Date(createdAt.getTime() + 180 * 24 * 60 * 60 * 1000);
 
@@ -855,7 +881,7 @@ async function main() {
             Boolean(rawDoc.fromMe),
             Boolean(rawDoc.hasMedia),
             normalizeString(rawDoc.mediaType),
-            JSON.stringify(parsedPayload),
+            cleanJson,
             expiresAt,
             createdAt,
           ],
@@ -882,7 +908,7 @@ async function main() {
       const legacyId = String(tk._id);
       const taskCode = normalizeString(tk.taskId) || `LEGACY-${legacyId.slice(-8)}`;
       const title = normalizeString(tk.title) || 'Tarefa sem título';
-      const description = typeof tk.description === 'string' ? tk.description : '';
+      const description = typeof tk.description === 'string' ? sanitizeText(tk.description, '') : '';
       const isInternal = Boolean(tk.isInternal);
       const companyRaw = normalizeString(tk.company);
 
