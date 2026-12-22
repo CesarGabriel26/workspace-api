@@ -1,4 +1,5 @@
-import { MongoClient } from 'mongodb';
+import { Db, MongoClient } from 'mongodb';
+import { Pool } from 'pg';
 import { getPool } from '@raymondfox/lite-orm';
 import { env } from '../config/env';
 import { connectDatabase, disconnectDatabase, executeMigrations } from '../infra/database';
@@ -18,22 +19,7 @@ function normalizeDate(value: unknown, fallback = new Date()): Date {
   return Number.isNaN(parsed.getTime()) ? fallback : parsed;
 }
 
-async function main() {
-  if (!env.mongo.uri) {
-    log.fatal('MONGO_URI não configurada no .env.');
-    process.exit(1);
-  }
-
-  await connectDatabase();
-  await executeMigrations();
-
-  const pool = getPool();
-  const mongoClient = new MongoClient(env.mongo.uri);
-  await mongoClient.connect();
-  const db = mongoClient.db();
-  log.success(`Conectado ao MongoDB legado: ${db.databaseName}`);
-
-  try {
+export async function migrateInternalChats(db: Db, pool: Pool): Promise<void> {
     // 1. Mapa de usuários existentes (por username lowercase e legacy_mongo_id)
     const userIdByKey = new Map<string, string>();
     const usersRes = await pool.query<{ id: string; username: string; legacy_mongo_id: string | null }>(
@@ -277,15 +263,36 @@ async function main() {
     log.success(
       `Chat Interno migrado com sucesso! Conversas: ${migratedChats} | Mensagens: ${migratedMessages} | Replies resolvidos: ${resolvedReplies} | Leituras registradas: ${migratedReads}`,
     );
+}
+
+async function main() {
+  if (!env.mongo.uri) {
+    log.fatal('MONGO_URI não configurada no .env.');
+    process.exit(1);
+  }
+
+  await connectDatabase();
+  await executeMigrations();
+
+  const pool = getPool();
+  const mongoClient = new MongoClient(env.mongo.uri);
+  await mongoClient.connect();
+  const db = mongoClient.db();
+  log.success(`Conectado ao MongoDB legado: ${db.databaseName}`);
+
+  try {
+    await migrateInternalChats(db, pool);
   } finally {
     await mongoClient.close();
     await disconnectDatabase();
   }
 }
 
-main().catch((error) => {
-  log.fatal(`Falha na migração do Chat Interno: ${error?.message || String(error)}`, {
-    stack: error?.stack,
+if (require.main === module) {
+  main().catch((error) => {
+    log.fatal(`Falha na migração do Chat Interno: ${error?.message || String(error)}`, {
+      stack: error?.stack,
+    });
+    process.exit(1);
   });
-  process.exit(1);
-});
+}

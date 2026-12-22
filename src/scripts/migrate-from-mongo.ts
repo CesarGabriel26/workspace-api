@@ -4,6 +4,7 @@ import { env } from '../config/env';
 import { connectDatabase, disconnectDatabase, executeMigrations } from '../infra/database';
 import logger from '../logger';
 import { syncCompaniesFromChamados } from '../services/chamados-companies.service';
+import { migrateInternalChats } from './migrate-internal-chat';
 
 const log = logger.scope('MongoETL');
 
@@ -43,8 +44,14 @@ async function main() {
   const labelIdByName = new Map<string, string>();
   const labelIdByMongoId = new Map<string, string>();
   const ticketIdByCode = new Map<number, string>();
-  const messageIdByWaId = new Map<string, string>();
+  const ticketIdByMongoId = new Map<string, string>();
   const legacyWhatsAppChannelId = '00000000-0000-4000-8000-000000000001';
+
+  const resolveUserId = (ref: unknown): string | null => {
+    const clean = normalizeString(ref);
+    if (!clean) return null;
+    return userIdByMongoId.get(clean) ?? userIdByUsername.get(clean.toLowerCase()) ?? null;
+  };
 
   try {
     // 0. Carregar departamentos existentes
@@ -299,10 +306,23 @@ async function main() {
     //    - Ordena por _id DESC (usa índice nativo do MongoDB, sem sort pesado em memória)
     //    - Pula tickets encerrados já migrados em execuções anteriores
     //    - Insere mensagens em lotes (batch) para máxima velocidade
-    const existingClosedRes = await pool.query<{ legacy_mongo_id: string }>(
-      `SELECT legacy_mongo_id FROM tickets WHERE legacy_mongo_id IS NOT NULL AND status NOT IN ('Atendendo', 'Aguardando')`,
+    const existingClosedRes = await pool.query<{ id: string; legacy_mongo_id: string; code: number }>(
+      `SELECT id, legacy_mongo_id, code FROM tickets WHERE legacy_mongo_id IS NOT NULL`,
     );
-    const existingClosedTicketIds = new Set(existingClosedRes.rows.map((r) => r.legacy_mongo_id));
+    const existingClosedTicketIds = new Set<string>();
+    const existingActiveTicketsRes = await pool.query<{ legacy_mongo_id: string }>(
+      `SELECT legacy_mongo_id FROM tickets WHERE legacy_mongo_id IS NOT NULL AND status IN ('Atendendo', 'Aguardando')`,
+    );
+    const existingActiveSet = new Set(existingActiveTicketsRes.rows.map((r) => r.legacy_mongo_id));
+    for (const row of existingClosedRes.rows) {
+      ticketIdByMongoId.set(row.legacy_mongo_id, row.id);
+      if (Number.isFinite(Number(row.code))) {
+        ticketIdByCode.set(Number(row.code), row.id);
+      }
+      if (!existingActiveSet.has(row.legacy_mongo_id)) {
+        existingClosedTicketIds.add(row.legacy_mongo_id);
+      }
+    }
 
     const totalMongoTickets = await db.collection('tickets').countDocuments();
     const activeCount = await db
@@ -562,6 +582,7 @@ async function main() {
 
       const pgTicketId = tRes.rows[0].id as string;
       ticketIdByCode.set(Number(tRes.rows[0].code), pgTicketId);
+      ticketIdByMongoId.set(legacyId, pgTicketId);
       ticketCount++;
 
       // Etiquetas do ticket (no Mongo legado, ticket.labels pode guardar ObjectId ou nome)
@@ -642,6 +663,37 @@ async function main() {
       `Tickets migrados: ${ticketCount} (pulados: ${skippedClosedCount}) | Mensagens processadas: ${messageCount} | Replies vinculados (incluindo cross-ticket): ${resolvedReplies}`,
     );
 
+    // 5.3 Backfill multicanal (migration 004): client_identities, contact_identifier, provider_message_id
+    await pool.query(
+      `
+      INSERT INTO client_identities (client_id, channel_id, identity_type, external_id)
+      SELECT c.id, $1::uuid, 'whatsapp_phone', c.phone
+      FROM clients c
+      WHERE c.phone IS NOT NULL AND c.phone <> ''
+      ON CONFLICT (channel_id, identity_type, external_id) DO NOTHING
+      `,
+      [legacyWhatsAppChannelId],
+    );
+    await pool.query(
+      `
+      INSERT INTO client_identities (client_id, channel_id, identity_type, external_id)
+      SELECT c.id, $1::uuid, 'whatsapp_lid', c.lid
+      FROM clients c
+      WHERE c.lid IS NOT NULL AND c.lid <> ''
+      ON CONFLICT (channel_id, identity_type, external_id) DO NOTHING
+      `,
+      [legacyWhatsAppChannelId],
+    );
+    await pool.query(
+      `UPDATE tickets SET contact_identifier = phone_number WHERE contact_identifier IS NULL AND phone_number IS NOT NULL`,
+    );
+    await pool.query(
+      `UPDATE messages SET provider_message_id = wa_message_id WHERE provider_message_id IS NULL AND wa_message_id IS NOT NULL`,
+    );
+    await pool.query(
+      `UPDATE messages SET reply_to_provider_message_id = reply_to_wa_message_id WHERE reply_to_provider_message_id IS NULL AND reply_to_wa_message_id IS NOT NULL`,
+    );
+
     // 6. Migrar Quick Replies, Settings (Close Reasons), Business Hours, Bot Messages & Menu
     const quickReplies = await db.collection('quickreplies').find().toArray();
     for (const qr of quickReplies) {
@@ -687,9 +739,14 @@ async function main() {
       if (!bm.key) continue;
       await pool.query(
         `
-        INSERT INTO bot_messages (legacy_mongo_id, key, content, is_enabled, updated_by, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
-        ON CONFLICT (key) DO UPDATE SET content = EXCLUDED.content, is_enabled = EXCLUDED.is_enabled
+        INSERT INTO bot_messages (legacy_mongo_id, channel_id, key, content, is_enabled, updated_by, created_at, updated_at)
+        VALUES ($1, NULL, $2, $3, $4, $5, $6, $7)
+        ON CONFLICT (key) WHERE channel_id IS NULL DO UPDATE SET
+          legacy_mongo_id = COALESCE(bot_messages.legacy_mongo_id, EXCLUDED.legacy_mongo_id),
+          content = EXCLUDED.content,
+          is_enabled = EXCLUDED.is_enabled,
+          updated_by = EXCLUDED.updated_by,
+          updated_at = EXCLUDED.updated_at
         `,
         [
           String(bm._id),
@@ -708,9 +765,17 @@ async function main() {
       if (!opt.option) continue;
       await pool.query(
         `
-        INSERT INTO bot_menu_options (legacy_mongo_id, option_key, label, department, reply_content, sort_order, is_enabled, updated_by)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-        ON CONFLICT (option_key) DO UPDATE SET label = EXCLUDED.label, reply_content = EXCLUDED.reply_content
+        INSERT INTO bot_menu_options (legacy_mongo_id, channel_id, option_key, label, department, reply_content, sort_order, is_enabled, updated_by, created_at, updated_at)
+        VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        ON CONFLICT (option_key) WHERE channel_id IS NULL DO UPDATE SET
+          legacy_mongo_id = COALESCE(bot_menu_options.legacy_mongo_id, EXCLUDED.legacy_mongo_id),
+          label = EXCLUDED.label,
+          department = EXCLUDED.department,
+          reply_content = EXCLUDED.reply_content,
+          sort_order = EXCLUDED.sort_order,
+          is_enabled = EXCLUDED.is_enabled,
+          updated_by = EXCLUDED.updated_by,
+          updated_at = EXCLUDED.updated_at
         `,
         [
           String(opt._id),
@@ -721,6 +786,8 @@ async function main() {
           Number(opt.order) || 0,
           opt.isEnabled ?? true,
           opt.updatedBy || 'system',
+          normalizeDate(opt.createdAt, new Date()),
+          normalizeDate(opt.updatedAt, new Date()),
         ],
       );
     }
@@ -731,7 +798,11 @@ async function main() {
         `
         INSERT INTO business_hours (legacy_mongo_id, timezone, days, holidays, updated_by)
         VALUES ($1, $2, $3, $4, $5)
-        ON CONFLICT (legacy_mongo_id) DO UPDATE SET days = EXCLUDED.days, holidays = EXCLUDED.holidays
+        ON CONFLICT (legacy_mongo_id) DO UPDATE SET
+          timezone = EXCLUDED.timezone,
+          days = EXCLUDED.days,
+          holidays = EXCLUDED.holidays,
+          updated_by = EXCLUDED.updated_by
         `,
         [
           String(bh._id),
@@ -743,7 +814,418 @@ async function main() {
       );
     }
 
-    // 7. Enriquecer empresas migradas com CNPJ, Nome Fantasia, Razão Social, Endereço e Ficha Técnica da API do Chamados
+    log.success(
+      `Configurações migradas: ${quickReplies.length} respostas rápidas | ${settings.length} motivos de encerramento | ${botMessages.length} mensagens do bot | ${botMenu.length} opções do menu | ${businessHours.length} horários comerciais`,
+    );
+
+    // 7. Migrar WaRawMessages -> raw_messages (payloads brutos Baileys para quote/edit/revoke/mídia)
+    const totalRawMessages = await db.collection('warawmessages').countDocuments();
+    let migratedRawMessages = 0;
+    if (totalRawMessages > 0) {
+      log.info(`Migrando ${totalRawMessages} raw_messages do WhatsApp...`);
+      const rawCursor = db.collection('warawmessages').find().batchSize(200);
+      for await (const rawDoc of rawCursor) {
+        const providerMsgId = normalizeString(rawDoc.messageId);
+        const conversationKey = normalizeString(rawDoc.chatJid);
+        if (!providerMsgId || !conversationKey || !rawDoc.raw) continue;
+
+        let parsedPayload: unknown = null;
+        try {
+          parsedPayload = typeof rawDoc.raw === 'string' ? JSON.parse(rawDoc.raw) : rawDoc.raw;
+        } catch {
+          continue;
+        }
+        if (!parsedPayload || typeof parsedPayload !== 'object') continue;
+
+        const createdAt = normalizeDate(rawDoc.createdAt, new Date())!;
+        const expiresAt = new Date(createdAt.getTime() + 180 * 24 * 60 * 60 * 1000);
+
+        const res = await pool.query(
+          `
+          INSERT INTO raw_messages (
+            channel_id, provider_message_id, conversation_key, is_outbound,
+            has_media, content_type, raw_payload, expires_at, created_at
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9)
+          ON CONFLICT (channel_id, provider_message_id) DO NOTHING
+          `,
+          [
+            legacyWhatsAppChannelId,
+            providerMsgId,
+            conversationKey,
+            Boolean(rawDoc.fromMe),
+            Boolean(rawDoc.hasMedia),
+            normalizeString(rawDoc.mediaType),
+            JSON.stringify(parsedPayload),
+            expiresAt,
+            createdAt,
+          ],
+        );
+        migratedRawMessages += res.rowCount ?? 0;
+      }
+      log.success(`raw_messages migradas: ${migratedRawMessages}/${totalRawMessages}`);
+    }
+
+    // 8. Migrar Tarefas (tasks + task_comments + task_attachments + task_transfers + task_acknowledgments)
+    const mongoTasks = await db.collection('tasks').find().toArray();
+    const taskIdByMongoId = new Map<string, string>();
+    const taskIdByCode = new Map<string, string>();
+    const validTaskStatuses = new Set(['Agendado', 'Hoje', 'Vencido', 'Cancelado', 'Concluído']);
+
+    let migratedTasks = 0;
+    let migratedTaskComments = 0;
+    let migratedTaskAttachments = 0;
+    let migratedTaskTransfers = 0;
+    let migratedTaskAcks = 0;
+
+    log.info(`Migrando ${mongoTasks.length} tarefas...`);
+    for (const tk of mongoTasks) {
+      const legacyId = String(tk._id);
+      const taskCode = normalizeString(tk.taskId) || `LEGACY-${legacyId.slice(-8)}`;
+      const title = normalizeString(tk.title) || 'Tarefa sem título';
+      const description = typeof tk.description === 'string' ? tk.description : '';
+      const isInternal = Boolean(tk.isInternal);
+      const companyRaw = normalizeString(tk.company);
+
+      let companyId: string | null = null;
+      if (companyRaw && !isInternal) {
+        companyId =
+          companyIdByCode.get(companyRaw) ??
+          companyIdByName.get(companyRaw.toLowerCase()) ??
+          null;
+        if (!companyId) {
+          const looksLikeCode = /^\d+$/.test(companyRaw);
+          companyId = await ensureCompany(
+            looksLikeCode ? companyRaw : null,
+            looksLikeCode ? null : companyRaw,
+          );
+        }
+      }
+
+      const createdByName = normalizeString(tk.createdBy) || 'Sistema';
+      const createdById = resolveUserId(createdByName);
+      const assignedToName = normalizeString(tk.assignedTo) || createdByName;
+      const assignedToId = resolveUserId(assignedToName);
+      const completedByName = normalizeString(tk.completedBy);
+      const completedById = resolveUserId(completedByName);
+
+      const status = validTaskStatuses.has(tk.status) ? tk.status : 'Agendado';
+      const scheduledDate = normalizeDate(tk.scheduledDate, null);
+      const scheduledTime = normalizeString(tk.scheduledTime);
+      const phone = normalizeString(tk.phoneNumber);
+      const clientId = phone ? clientIdByPhone.get(phone) ?? null : null;
+
+      let linkedTicketId: string | null = null;
+      const rawTaskTicketRef = normalizeString(tk.ticketId);
+      if (rawTaskTicketRef) {
+        linkedTicketId = ticketIdByMongoId.get(rawTaskTicketRef) ?? null;
+        if (!linkedTicketId) {
+          const numMatch = rawTaskTicketRef.match(/\d+/);
+          if (numMatch) {
+            linkedTicketId = ticketIdByCode.get(Number(numMatch[0])) ?? null;
+          }
+        }
+      }
+
+      const taskRes = await pool.query<{ id: string }>(
+        `
+        INSERT INTO tasks (
+          legacy_mongo_id, task_code, title, description,
+          company_id, company_name, is_internal,
+          created_by_id, created_by_name,
+          assigned_to_id, assigned_to_name,
+          scheduled_date, scheduled_time,
+          completion_description, completed_by_id, completed_by_name, completed_at,
+          status, ticket_id, client_id, phone_number,
+          created_at, updated_at
+        ) VALUES (
+          $1, $2, $3, $4,
+          $5, $6, $7,
+          $8, $9,
+          $10, $11,
+          $12, $13,
+          $14, $15, $16, $17,
+          $18, $19, $20, $21,
+          $22, $23
+        )
+        ON CONFLICT (task_code) DO UPDATE SET
+          legacy_mongo_id = COALESCE(tasks.legacy_mongo_id, EXCLUDED.legacy_mongo_id),
+          title = EXCLUDED.title,
+          description = EXCLUDED.description,
+          status = EXCLUDED.status,
+          company_id = COALESCE(EXCLUDED.company_id, tasks.company_id),
+          company_name = COALESCE(EXCLUDED.company_name, tasks.company_name),
+          assigned_to_id = COALESCE(EXCLUDED.assigned_to_id, tasks.assigned_to_id),
+          assigned_to_name = EXCLUDED.assigned_to_name,
+          scheduled_date = EXCLUDED.scheduled_date,
+          scheduled_time = EXCLUDED.scheduled_time,
+          completion_description = COALESCE(EXCLUDED.completion_description, tasks.completion_description),
+          completed_by_id = COALESCE(EXCLUDED.completed_by_id, tasks.completed_by_id),
+          completed_by_name = COALESCE(EXCLUDED.completed_by_name, tasks.completed_by_name),
+          completed_at = COALESCE(EXCLUDED.completed_at, tasks.completed_at),
+          ticket_id = COALESCE(EXCLUDED.ticket_id, tasks.ticket_id),
+          updated_at = EXCLUDED.updated_at
+        RETURNING id
+        `,
+        [
+          legacyId,
+          taskCode,
+          title,
+          description,
+          companyId,
+          companyRaw,
+          isInternal,
+          createdById,
+          createdByName,
+          assignedToId,
+          assignedToName,
+          scheduledDate,
+          scheduledTime,
+          normalizeString(tk.completionDescription),
+          completedById,
+          completedByName,
+          normalizeDate(tk.completedAt, null),
+          status,
+          linkedTicketId,
+          clientId,
+          phone,
+          normalizeDate(tk.createdAt, new Date()),
+          normalizeDate(tk.updatedAt, new Date()),
+        ],
+      );
+
+      const pgTaskId = taskRes.rows[0].id;
+      taskIdByMongoId.set(legacyId, pgTaskId);
+      taskIdByCode.set(taskCode, pgTaskId);
+      migratedTasks++;
+
+      // 8.1 Comentários da tarefa
+      for (let idx = 0; idx < (Array.isArray(tk.comments) ? tk.comments.length : 0); idx++) {
+        const cm = tk.comments[idx];
+        const text = normalizeString(cm?.comment);
+        if (!text) continue;
+        const commentLegacyId = cm._id ? String(cm._id) : `${legacyId}_cm_${idx}`;
+        const authorName = normalizeString(cm.createdBy) || 'Sistema';
+        const authorId = resolveUserId(authorName);
+        const cmType = cm.type === 'system' ? 'system' : 'comment';
+        const mentions = Array.isArray(cm.mentions)
+          ? cm.mentions.map((m: unknown) => normalizeString(m)).filter(Boolean)
+          : [];
+
+        const cRes = await pool.query(
+          `
+          INSERT INTO task_comments (legacy_mongo_id, task_id, comment, created_by_id, created_by_name, type, mentions, created_at)
+          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+          ON CONFLICT (legacy_mongo_id) DO NOTHING
+          `,
+          [
+            commentLegacyId,
+            pgTaskId,
+            text,
+            authorId,
+            authorName,
+            cmType,
+            mentions,
+            normalizeDate(cm.createdAt, new Date()),
+          ],
+        );
+        migratedTaskComments += cRes.rowCount ?? 0;
+      }
+
+      // 8.2 Anexos da tarefa
+      for (let idx = 0; idx < (Array.isArray(tk.attachments) ? tk.attachments.length : 0); idx++) {
+        const att = tk.attachments[idx];
+        const fileLink = normalizeString(att?.fileLink);
+        const fileName = normalizeString(att?.fileName);
+        if (!fileLink || !fileName) continue;
+        const attLegacyId = att._id ? String(att._id) : `${legacyId}_att_${idx}`;
+        const uploaderName = normalizeString(att.uploadedBy) || createdByName;
+        const uploaderId = resolveUserId(uploaderName);
+
+        const aRes = await pool.query(
+          `
+          INSERT INTO task_attachments (
+            legacy_mongo_id, task_id, storage_key, file_link, file_name, file_type,
+            uploaded_by_id, uploaded_by_name, uploaded_at
+          ) VALUES ($1, $2, NULL, $3, $4, $5, $6, $7, $8)
+          ON CONFLICT (legacy_mongo_id) DO NOTHING
+          `,
+          [
+            attLegacyId,
+            pgTaskId,
+            fileLink,
+            fileName,
+            normalizeString(att.fileType) || 'image',
+            uploaderId,
+            uploaderName,
+            normalizeDate(att.uploadedAt, new Date()),
+          ],
+        );
+        migratedTaskAttachments += aRes.rowCount ?? 0;
+      }
+
+      // 8.3 Histórico de transferências (idempotente: insere se ainda não houver transferências para esta tarefa)
+      const transfers = Array.isArray(tk.transferHistory) ? tk.transferHistory : [];
+      if (transfers.length > 0) {
+        const existingTransfers = await pool.query(
+          `SELECT 1 FROM task_transfers WHERE task_id = $1 LIMIT 1`,
+          [pgTaskId],
+        );
+        if (existingTransfers.rowCount === 0) {
+          for (const tr of transfers) {
+            const fromName = normalizeString(tr?.from);
+            const toName = normalizeString(tr?.to);
+            if (!fromName || !toName) continue;
+            await pool.query(
+              `
+              INSERT INTO task_transfers (task_id, from_user_id, from_user_name, to_user_id, to_user_name, comment, transferred_at)
+              VALUES ($1, $2, $3, $4, $5, $6, $7)
+              `,
+              [
+                pgTaskId,
+                resolveUserId(fromName),
+                fromName,
+                resolveUserId(toName),
+                toName,
+                normalizeString(tr.comment),
+                normalizeDate(tr.transferredAt, new Date()),
+              ],
+            );
+            migratedTaskTransfers++;
+          }
+        }
+      }
+
+      // 8.4 Ciências (acknowledgments)
+      for (const ackUserRef of Array.isArray(tk.acknowledgments) ? tk.acknowledgments : []) {
+        const ackUserId = resolveUserId(ackUserRef);
+        if (!ackUserId) continue;
+        const ackRes = await pool.query(
+          `INSERT INTO task_acknowledgments (task_id, user_id) VALUES ($1, $2) ON CONFLICT (task_id, user_id) DO NOTHING`,
+          [pgTaskId, ackUserId],
+        );
+        migratedTaskAcks += ackRes.rowCount ?? 0;
+      }
+    }
+
+    // 8.5 Backfill de seguidores (work_item_watchers) para tarefas migradas
+    await pool.query(`
+      INSERT INTO work_item_watchers (entity_type, entity_id, user_id)
+      SELECT 'task', t.id, t.created_by_id
+      FROM tasks t
+      WHERE t.created_by_id IS NOT NULL
+      ON CONFLICT (entity_type, entity_id, user_id) DO NOTHING
+    `);
+    await pool.query(`
+      INSERT INTO work_item_watchers (entity_type, entity_id, user_id)
+      SELECT 'task', t.id, t.assigned_to_id
+      FROM tasks t
+      WHERE t.assigned_to_id IS NOT NULL
+      ON CONFLICT (entity_type, entity_id, user_id) DO NOTHING
+    `);
+
+    log.success(
+      `Tarefas migradas: ${migratedTasks} | Comentários: ${migratedTaskComments} | Anexos: ${migratedTaskAttachments} | Transferências: ${migratedTaskTransfers} | Ciências: ${migratedTaskAcks}`,
+    );
+
+    // 9. Migrar Notificações de Tarefas (tasknotifications -> task_notifications)
+    const validNotifTypes = new Set([
+      'assigned',
+      'mentioned',
+      'comment',
+      'status_change',
+      'transfer',
+      'edited',
+      'scheduled',
+      'acknowledged',
+    ]);
+    const validNotifRoles = new Set(['assignee', 'author', 'mentioned', 'previous_assignee']);
+
+    const mongoTaskNotifs = await db.collection('tasknotifications').find().toArray();
+    let migratedTaskNotifs = 0;
+    for (const n of mongoTaskNotifs) {
+      const targetUserId = resolveUserId(n.userId);
+      if (!targetUserId) continue;
+      const taskRef = normalizeString(n.taskId);
+      const pgTaskId = taskRef ? taskIdByMongoId.get(taskRef) ?? taskIdByCode.get(taskRef) ?? null : null;
+      const type = validNotifTypes.has(n.type) ? n.type : 'assigned';
+      const role = validNotifRoles.has(n.role) ? n.role : 'assignee';
+      const msg = normalizeString(n.message);
+      if (!msg) continue;
+
+      const nRes = await pool.query(
+        `
+        INSERT INTO task_notifications (
+          legacy_mongo_id, user_id, task_id, type, role, message, read, task_title, triggered_by, created_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        ON CONFLICT (legacy_mongo_id) DO NOTHING
+        `,
+        [
+          String(n._id),
+          targetUserId,
+          pgTaskId,
+          type,
+          role,
+          msg,
+          Boolean(n.read),
+          normalizeString(n.taskTitle),
+          normalizeString(n.triggeredBy),
+          normalizeDate(n.createdAt, new Date()),
+        ],
+      );
+      migratedTaskNotifs += nRes.rowCount ?? 0;
+    }
+    log.success(`Notificações de tarefas migradas: ${migratedTaskNotifs}/${mongoTaskNotifs.length}`);
+
+    // 10. Migrar Histórico do Assistente IA (aichats -> ai_chats + ai_chat_messages)
+    const mongoAiChats = await db.collection('aichats').find().toArray();
+    let migratedAiChats = 0;
+    let migratedAiMessages = 0;
+    for (const ac of mongoAiChats) {
+      const targetUserId = resolveUserId(ac.userId);
+      if (!targetUserId) continue;
+
+      const acRes = await pool.query<{ id: string }>(
+        `
+        INSERT INTO ai_chats (legacy_mongo_id, user_id, last_updated, created_at)
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (user_id) DO UPDATE SET
+          legacy_mongo_id = COALESCE(ai_chats.legacy_mongo_id, EXCLUDED.legacy_mongo_id),
+          last_updated = GREATEST(ai_chats.last_updated, EXCLUDED.last_updated)
+        RETURNING id
+        `,
+        [
+          String(ac._id),
+          targetUserId,
+          normalizeDate(ac.lastUpdated, new Date()),
+          normalizeDate(ac.createdAt, new Date()),
+        ],
+      );
+      const pgAiChatId = acRes.rows[0].id;
+      migratedAiChats++;
+
+      const existingAiMsgs = await pool.query(
+        `SELECT 1 FROM ai_chat_messages WHERE ai_chat_id = $1 LIMIT 1`,
+        [pgAiChatId],
+      );
+      if (existingAiMsgs.rowCount === 0 && Array.isArray(ac.messages)) {
+        for (const am of ac.messages) {
+          const content = normalizeString(am?.content);
+          if (!content) continue;
+          const role = am.role === 'assistant' ? 'assistant' : 'user';
+          await pool.query(
+            `INSERT INTO ai_chat_messages (ai_chat_id, role, content, timestamp) VALUES ($1, $2, $3, $4)`,
+            [pgAiChatId, role, content, normalizeDate(am.timestamp, new Date())],
+          );
+          migratedAiMessages++;
+        }
+      }
+    }
+    log.success(`Chats do Assistente IA migrados: ${migratedAiChats} (${migratedAiMessages} mensagens)`);
+
+    // 11. Migrar Chat Interno (internalchats -> internal_chats, participants, internal_messages, reads)
+    await migrateInternalChats(db, pool);
+
+    // 12. Enriquecer empresas migradas com CNPJ, Nome Fantasia, Razão Social, Endereço e Ficha Técnica da API do Chamados
     try {
       log.info('Sincronizando dados cadastrais das empresas (CNPJ, fantasia, endereço, ficha) com a API do Chamados...');
       const syncResult = await syncCompaniesFromChamados({ importMissing: false, pool });
@@ -756,7 +1238,7 @@ async function main() {
       );
     }
 
-    log.success('Migração MongoDB -> PostgreSQL concluída com sucesso!');
+    log.success('Migração completa MongoDB -> PostgreSQL concluída com sucesso!');
   } finally {
     await mongoClient.close();
     await disconnectDatabase();
