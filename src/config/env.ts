@@ -75,5 +75,23 @@ export const env = {
     ).replace(/\/+$/, ''),
     apiKey: process.env.AI_API_KEY || process.env.OPENAI_API_KEY || '',
     model: process.env.AI_MODEL || process.env.OPENAI_MODEL || 'gpt-4o-mini',
+    sttProviderUrl: (
+      process.env.AI_STT_PROVIDER_URL ||
+      process.env.GROQ_BASE_URL ||
+      process.env.AI_PROVIDER_URL ||
+      process.env.OPENAI_BASE_URL ||
+      'https://api.openai.com/v1'
+    ).replace(/\/+$/, ''),
+    sttApiKey:
+      process.env.AI_STT_API_KEY ||
+      process.env.GROQ_API_KEY ||
+      process.env.AI_API_KEY ||
+      process.env.OPENAI_API_KEY ||
+      '',
+    sttModel:
+      process.env.AI_STT_MODEL ||
+      (process.env.GROQ_API_KEY || (process.env.AI_STT_PROVIDER_URL || '').includes('groq.com')
+        ? 'whisper-large-v3-turbo'
+        : 'whisper-1'),
   },
 } as const;

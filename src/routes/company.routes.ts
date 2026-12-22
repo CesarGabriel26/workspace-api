@@ -17,10 +17,23 @@ import updateTechnicalSheetController, {
 import deactivateCompanyController, {
   deactivateCompanySchema,
 } from '../usecases/company/deactivateCompanyUseCase';
+import linkClientToCompanyController, {
+  linkClientToCompanySchema,
+} from '../usecases/company/linkClientToCompanyUseCase/linkClientToCompanyController';
+import syncCompaniesFromChamadosController, {
+  syncCompaniesFromChamadosSchema,
+} from '../usecases/company/syncCompaniesFromChamadosUseCase';
 
 const router = Router();
+const linkClientToCompany = new linkClientToCompanyController();
 router.get('/', authMiddleware, requestValidator(listCompaniesSchema), listCompaniesController.handle);
 router.post('/', authMiddleware, requestValidator(createCompanySchema), createCompanyController.handle);
+router.post(
+  '/sync-chamados',
+  authMiddleware,
+  requestValidator(syncCompaniesFromChamadosSchema),
+  syncCompaniesFromChamadosController.handle,
+);
 router.get('/:companyId', authMiddleware, requestValidator(getCompanySchema), getCompanyController.handle);
 router.patch('/:companyId', authMiddleware, requestValidator(updateCompanySchema), updateCompanyController.handle);
 router.delete('/:companyId', authMiddleware, requestValidator(deactivateCompanySchema), deactivateCompanyController.handle);
@@ -38,5 +51,6 @@ router.put(
 );
 router.get('/:companyId/clients', authMiddleware, requestValidator(listCompanyClientsSchema), listCompanyClientsController.handle);
 router.get('/:companyId/tickets', authMiddleware, requestValidator(listCompanyTicketsSchema), listCompanyTicketsController.handle);
+router.post('/:companyId/clients/:clientId', authMiddleware, requestValidator(linkClientToCompanySchema), linkClientToCompany.handle.bind(linkClientToCompany));
 router.put('/clients/:clientId', authMiddleware, requestValidator(setClientCompaniesSchema), setClientCompaniesController.handle);
 export default router;

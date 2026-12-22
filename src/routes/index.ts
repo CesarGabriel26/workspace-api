@@ -12,6 +12,18 @@ import labelRoutes from './label.routes';
 import messageRoutes from './message.routes';
 import aiRoutes from './ai.routes';
 import internalChatRoutes from './internal-chat.routes';
+import reportRoutes from './report.routes';
+import settingsRoutes from './settings.routes';
+import quickReplyRoutes from './quick-replies.routes';
+import knowledgeBaseRoutes from './knowledge-base.routes';
+import systemRoutes from './system.routes';
+import releaseRoutes from './release.routes';
+import packagesRoutes from './packages.routes';
+import devRequestRoutes from './dev-request.routes';
+import devThreadRoutes from './dev-thread.routes';
+import developmentRoutes from './development.routes';
+import notificationsRoutes from './notifications.routes';
+import meetingsRoutes from './meetings.routes';
 
 const router = Router();
 
@@ -28,5 +40,17 @@ router.use('/labels', labelRoutes);
 router.use('/messages', messageRoutes);
 router.use('/ai', aiRoutes);
 router.use('/internal-chat', internalChatRoutes);
+router.use('/reports', reportRoutes);
+router.use('/settings', settingsRoutes);
+router.use('/quick-replies', quickReplyRoutes);
+router.use('/kb', knowledgeBaseRoutes);
+router.use('/systems', systemRoutes);
+router.use('/releases', releaseRoutes);
+router.use('/packages', packagesRoutes);
+router.use('/dev-requests', devRequestRoutes);
+router.use('/dev-threads', devThreadRoutes);
+router.use('/developments', developmentRoutes);
+router.use('/notifications', notificationsRoutes);
+router.use('/meetings', meetingsRoutes);
 
 export default router;

@@ -3,6 +3,7 @@ import { getPool } from '@raymondfox/lite-orm';
 import { env } from '../config/env';
 import { connectDatabase, disconnectDatabase, executeMigrations } from '../infra/database';
 import logger from '../logger';
+import { syncCompaniesFromChamados } from '../services/chamados-companies.service';
 
 const log = logger.scope('MongoETL');
 
@@ -739,6 +740,19 @@ async function main() {
           Array.isArray(bh.holidays) ? bh.holidays : [],
           bh.updatedBy || 'system',
         ],
+      );
+    }
+
+    // 7. Enriquecer empresas migradas com CNPJ, Nome Fantasia, Razão Social, Endereço e Ficha Técnica da API do Chamados
+    try {
+      log.info('Sincronizando dados cadastrais das empresas (CNPJ, fantasia, endereço, ficha) com a API do Chamados...');
+      const syncResult = await syncCompaniesFromChamados({ importMissing: false, pool });
+      log.success(
+        `Sincronização Chamados concluída: ${syncResult.matched} correspondidas, ${syncResult.updated} atualizadas, ${syncResult.cnpjFilled} CNPJs preenchidos, ${syncResult.technicalSheetFilled} fichas técnicas preenchidas.`,
+      );
+    } catch (syncError: any) {
+      log.warn(
+        `Não foi possível sincronizar empresas com a API do Chamados durante a migração (você pode rodar depois pelo modal Empresas): ${syncError?.message || String(syncError)}`,
       );
     }
 

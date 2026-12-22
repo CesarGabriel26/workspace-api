@@ -1,6 +1,7 @@
 import { getRepository } from '@raymondfox/lite-orm';
 import { randomUUID } from 'crypto';
 import { Company, Client, Task, Ticket, User } from '../../../entities';
+import { workNotifications } from '../../../services/work-notifications.service';
 import { CreateTaskUseCaseDTO } from './createTaskUseCaseDTO';
 
 function httpError(status: number, message: string, code: string) {
@@ -52,7 +53,7 @@ export default class CreateTaskUseCase {
       : null;
     const status = scheduledDate ? 'Agendado' : 'Hoje';
 
-    return taskRepository.insert({
+    const created = await taskRepository.insert({
       taskCode,
       title: dto.title,
       description: dto.description ?? '',
@@ -70,5 +71,24 @@ export default class CreateTaskUseCase {
       clientId: client?.id ?? null,
       phoneNumber,
     });
+
+    await workNotifications.addWatcher('task', created.id, authenticatedUserId);
+    await workNotifications.addWatcher('task', created.id, assignee.id);
+    await workNotifications.recordActivityAndNotify({
+      entityType: 'task',
+      entityId: created.id,
+      actionType: 'created',
+      actorId: authenticatedUserId,
+      actorName: createdBy?.username ?? 'Usuário',
+      message: `Criou a tarefa e atribuiu a ${assignee.username}`,
+      cardCode: created.taskCode,
+      cardTitle: created.title,
+      boardLabel: 'Tarefas',
+      listLabel: created.status,
+      startedAt: created.createdAt,
+      extraRecipientIds: [assignee.id],
+    });
+
+    return created;
   }
 }

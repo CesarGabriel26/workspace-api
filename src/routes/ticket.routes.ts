@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import requestValidator from '../middleware/request-validator.middleware';
-import { authMiddleware } from '../middleware/auth.middleware';
+import { AuthenticatedRequest, authMiddleware } from '../middleware/auth.middleware';
+import DevRequestUseCase from '../usecases/dev-workflow/devRequestUseCase';
+import TicketWorkContextUseCase from '../usecases/dev-workflow/ticketWorkContextUseCase';
 import createTicketController, { createTicketSchema } from '../usecases/ticket/createTicketUseCase';
 import listTicketsController, { listTicketsSchema } from '../usecases/ticket/listTicketsUseCase';
 import getTicketController, { getTicketSchema } from '../usecases/ticket/getTicketUseCase';
@@ -114,5 +116,29 @@ router.post(
   requestValidator(createTaskFromTicketSchema),
   createTaskFromTicketController.handle,
 );
+
+const devRequestUseCase = new DevRequestUseCase();
+const ticketWorkContextUseCase = new TicketWorkContextUseCase();
+
+router.post('/:ticketId/dev-requests', authMiddleware, async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const result = await devRequestUseCase.create(
+      { ...(req.body || {}), ticketId: String(req.params.ticketId) },
+      { userId: req.auth!.userId, username: req.auth!.username },
+    );
+    res.status(201).json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/:ticketId/work-context', authMiddleware, async (req, res, next) => {
+  try {
+    const result = await ticketWorkContextUseCase.execute(String(req.params.ticketId));
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
 
 export default router;

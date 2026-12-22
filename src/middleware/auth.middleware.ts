@@ -109,3 +109,68 @@ export async function authMiddleware(
     });
   }
 }
+
+/**
+ * Autenticação opcional: tenta resolver req.auth via Authorization Bearer ou query ?token=,
+ * mas nunca bloqueia a requisição se o token estiver ausente ou inválido.
+ */
+export async function optionalAuthMiddleware(
+  req: AuthenticatedRequest,
+  _res: Response,
+  next: NextFunction,
+) {
+  const headerToken = extractBearerToken(req.header('Authorization'));
+  const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : null;
+  const token = headerToken || queryToken;
+
+  if (!token) {
+    return next();
+  }
+
+  try {
+    const decoded = verifyToken(token);
+    const userId = String(decoded.userId || decoded.sub || decoded.id || '');
+    if (!userId) return next();
+
+    const sessionRepo = getRepository(UserSession);
+    const userRepo = getRepository(User);
+
+    const [session, user] = await Promise.all([
+      sessionRepo.findOne({ filters: { token, userId, revokedAt: null } }),
+      userRepo.findOne({ filters: { id: userId, isActive: true } }),
+    ]);
+
+    if (user && session) {
+      req.auth = {
+        userId: user.id,
+        username: user.username,
+        department: user.department,
+        role: user.role,
+        sessionId: session.id,
+        user,
+      };
+    }
+  } catch {
+    // Token inválido ou expirado: segue como visitante
+  }
+
+  return next();
+}
+
+export function isKbEditorRole(role?: string | null): boolean {
+  return Boolean((role || '').trim());
+}
+
+export function kbEditorMiddleware(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+) {
+  if (!req.auth) {
+    return res.status(401).json({
+      message: 'Token de acesso necessário',
+      code: 'NO_TOKEN',
+    });
+  }
+  return next();
+}

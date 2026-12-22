@@ -89,9 +89,11 @@ export default class ListTicketsUseCase {
           'client.phone',
           'client.email',
           'client.profilePicUrl',
+          'company.id',
           'company.name',
           'company.tradeName',
           'company.code',
+          'company.cnpj',
           'channel.key',
           'channel.name',
           'channel.type',
@@ -106,8 +108,15 @@ export default class ListTicketsUseCase {
 
     const db = getPool();
 
-    // Carrega etiquetas e última mensagem em 2 queries leves por lote
-    const [labelsRows, lastMsgRows] = await Promise.all([
+    // Carrega etiquetas, última mensagem e contadores de tarefas/desenvolvimentos em lote (zero N+1)
+    const companyIds = Array.from(
+      new Set(result.items.map((t) => t.companyId).filter((v): v is string => Boolean(v))),
+    );
+    const clientIds = Array.from(
+      new Set(result.items.map((t) => t.clientId).filter((v): v is string => Boolean(v))),
+    );
+
+    const [labelsRows, lastMsgRows, openTaskRows, devReqRows] = await Promise.all([
       db.query<{ ticket_id: string; id: string; name: string; color: string }>(
         `SELECT tl.ticket_id, l.id, l.name, l.color
          FROM ticket_labels tl
@@ -135,6 +144,35 @@ export default class ListTicketsUseCase {
             [ticketIds],
           )
         : Promise.resolve({ rows: [] }),
+      db.query<{ id: string; company_id: string | null; client_id: string | null; ticket_id: string | null }>(
+        `SELECT id, company_id, client_id, ticket_id
+         FROM tasks
+         WHERE status NOT IN ('Concluído', 'Cancelado')
+           AND (
+             ticket_id = ANY($1::uuid[])
+             OR ($2::uuid[] <> '{}'::uuid[] AND company_id = ANY($2::uuid[]))
+             OR ($3::uuid[] <> '{}'::uuid[] AND client_id = ANY($3::uuid[]))
+           )`,
+        [ticketIds, companyIds, clientIds],
+      ),
+      db.query<{
+        id: string;
+        company_id: string | null;
+        client_id: string | null;
+        ticket_id: string | null;
+        status: string;
+        updated_at: Date;
+      }>(
+        `SELECT id, company_id, client_id, ticket_id, status, updated_at
+         FROM dev_requests
+         WHERE status <> 'recusada'
+           AND (
+             ticket_id = ANY($1::uuid[])
+             OR ($2::uuid[] <> '{}'::uuid[] AND company_id = ANY($2::uuid[]))
+             OR ($3::uuid[] <> '{}'::uuid[] AND client_id = ANY($3::uuid[]))
+           )`,
+        [ticketIds, companyIds, clientIds],
+      ),
     ]);
 
     const labelsByTicket = new Map<string, Array<{ id: string; name: string; color: string }>>();
@@ -158,11 +196,47 @@ export default class ListTicketsUseCase {
       });
     }
 
-    let items = result.items.map((ticket) => ({
-      ...ticket,
-      labels: labelsByTicket.get(ticket.id) || [],
-      ...(dto.includePreview ? { lastMessage: lastMessageByTicket.get(ticket.id) || null } : {}),
-    }));
+    const sevenDaysAgo = Date.now() - 7 * 86_400_000;
+
+    let items = result.items.map((ticket) => {
+      const taskSet = new Set<string>();
+      for (const tk of openTaskRows.rows) {
+        if (
+          tk.ticket_id === ticket.id ||
+          (ticket.companyId && tk.company_id === ticket.companyId) ||
+          (ticket.clientId && tk.client_id === ticket.clientId)
+        ) {
+          taskSet.add(tk.id);
+        }
+      }
+
+      const openDevSet = new Set<string>();
+      const publishedDevSet = new Set<string>();
+      for (const dr of devReqRows.rows) {
+        if (
+          dr.ticket_id === ticket.id ||
+          (ticket.companyId && dr.company_id === ticket.companyId) ||
+          (ticket.clientId && dr.client_id === ticket.clientId)
+        ) {
+          if (dr.status === 'concluida') {
+            if (new Date(dr.updated_at).getTime() >= sevenDaysAgo) {
+              publishedDevSet.add(dr.id);
+            }
+          } else {
+            openDevSet.add(dr.id);
+          }
+        }
+      }
+
+      return {
+        ...ticket,
+        labels: labelsByTicket.get(ticket.id) || [],
+        openTasksCount: taskSet.size,
+        openDevCount: openDevSet.size,
+        publishedDevCount: publishedDevSet.size,
+        ...(dto.includePreview ? { lastMessage: lastMessageByTicket.get(ticket.id) || null } : {}),
+      };
+    });
 
     if (dto.search && dto.search.trim()) {
       const term = dto.search.trim().toLowerCase();
@@ -176,6 +250,8 @@ export default class ListTicketsUseCase {
           item.client?.email || '',
           item.company?.name || '',
           item.company?.tradeName || '',
+          item.company?.code || '',
+          item.company?.cnpj || '',
         ]
           .join(' ')
           .toLowerCase();

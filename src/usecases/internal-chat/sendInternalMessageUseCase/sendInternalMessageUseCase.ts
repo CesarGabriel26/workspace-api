@@ -1,5 +1,5 @@
-import { getPool, getRepository } from '@raymondfox/lite-orm';
-import { InternalChat, InternalMessage } from '../../../entities';
+import { getPool, getRepository, Repository } from '@raymondfox/lite-orm';
+import { InternalMessage } from '../../../entities';
 import { env } from '../../../config/env';
 import { uploadObject } from '../../../infra/storage';
 import { socketEmitter } from '../../../services/realtime/socket-emitter.service';
@@ -14,6 +14,8 @@ import {
 import { SendInternalMessageDTO } from './sendInternalMessageUseCaseDTO';
 
 export default class SendInternalMessageUseCase {
+  repo = new Repository(InternalMessage);
+
   async execute(
     actor: InternalChatActor,
     chatId: string,
@@ -87,9 +89,7 @@ export default class SendInternalMessageUseCase {
         `INSERT INTO internal_message_reads (message_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
         [created.id, actor.userId],
       ),
-      console.log({ id: chatId }),
-      
-      getRepository(InternalChat).update({ id: chatId }, { updatedAt: new Date() }),
+      pool.query(`UPDATE internal_chats SET updated_at = NOW() WHERE id = $1`, [chatId]),
     ]);
 
     let replyToMessage: HydratedInternalMessage['replyToMessage'] = null;

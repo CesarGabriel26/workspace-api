@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import requestValidator from '../middleware/request-validator.middleware';
 import { authMiddleware } from '../middleware/auth.middleware';
+import { createRateLimiter } from '../middleware/rate-limit.middleware';
 import loginController, { loginSchema } from '../usecases/auth/loginUseCase';
 import registerController, { registerSchema } from '../usecases/auth/registerUseCase';
 import logoutController from '../usecases/auth/logoutUseCase';
@@ -24,20 +25,33 @@ import revokeSessionController, {
 import revokeOtherSessionsController from '../usecases/auth/revokeOtherSessionsUseCase';
 
 const router = Router();
+const authRateLimiter = createRateLimiter({
+  windowMs: 15 * 60_000,
+  max: 30,
+  keyPrefix: 'auth',
+  message: 'Muitas tentativas de autenticação. Aguarde alguns minutos antes de tentar novamente.',
+});
 
-router.post('/login', requestValidator(loginSchema), loginController.handle);
-router.post('/register', requestValidator(registerSchema), registerController.handle);
+router.post('/login', authRateLimiter, requestValidator(loginSchema), loginController.handle);
+router.post('/register', authRateLimiter, requestValidator(registerSchema), registerController.handle);
 router.get(
   '/validate-email/:email',
+  authRateLimiter,
   requestValidator(validateAllowedEmailSchema),
   validateAllowedEmailController.handle,
 );
 router.post(
   '/check-password-reset',
+  authRateLimiter,
   requestValidator(checkPasswordResetSchema),
   checkPasswordResetController.handle,
 );
-router.post('/reset-password', requestValidator(resetPasswordSchema), resetPasswordController.handle);
+router.post(
+  '/reset-password',
+  authRateLimiter,
+  requestValidator(resetPasswordSchema),
+  resetPasswordController.handle,
+);
 
 router.get('/me', authMiddleware, meController.handle);
 router.get('/validate-token', authMiddleware, meController.handle);

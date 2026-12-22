@@ -13,3 +13,5 @@ export * from './internal-chat.entity';
 export * from './task.entity';
 export * from './settings.entity';
 export * from './ai-chat.entity';
+export * from './knowledge-base.entity';
+export * from './dev-workflow.entity';

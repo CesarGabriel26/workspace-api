@@ -20,6 +20,7 @@ import searchMessagesController, {
 import getMessageMediaController, {
   getMessageMediaSchema,
 } from '../usecases/message/getMessageMediaUseCase';
+import analyzeMessageMediaController from '../usecases/message/analyzeMessageMediaUseCase';
 
 const router = Router();
 
@@ -60,5 +61,7 @@ router.get(
   requestValidator(getMessageMediaSchema),
   getMessageMediaController.handle,
 );
+router.post('/:messageId/transcribe', authMiddleware, analyzeMessageMediaController.transcribe);
+router.post('/:messageId/analyze', authMiddleware, analyzeMessageMediaController.analyzeImage);
 
 export default router;

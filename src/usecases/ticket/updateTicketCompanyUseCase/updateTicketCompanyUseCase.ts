@@ -43,7 +43,13 @@ export default class UpdateTicketCompanyUseCase {
       ticketId: result.id,
       companyId: result.companyId,
       company: company
-        ? { id: company.id, name: company.name, tradeName: company.tradeName, code: company.code }
+        ? {
+            id: company.id,
+            name: company.name,
+            tradeName: company.tradeName,
+            code: company.code,
+            cnpj: company.cnpj,
+          }
         : null,
     });
 

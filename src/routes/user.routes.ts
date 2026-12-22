@@ -24,6 +24,7 @@ import deactivateAllowedUserController, {
 import togglePasswordResetController, {
   togglePasswordResetSchema,
 } from '../usecases/user/togglePasswordResetUseCase';
+import { adminMiddleware } from '../middleware/admin.middleware';
 
 const router = Router();
 
@@ -48,28 +49,32 @@ router.patch(
   updateUserStatusController.handle,
 );
 
-router.get('/allowed', authMiddleware, listAllowedUsersController.handle);
+router.get('/allowed', authMiddleware, adminMiddleware, listAllowedUsersController.handle);
 router.post(
   '/allowed',
   authMiddleware,
+  adminMiddleware,
   requestValidator(createAllowedUserSchema),
   createAllowedUserController.handle,
 );
 router.patch(
   '/allowed/:userId',
   authMiddleware,
+  adminMiddleware,
   requestValidator(updateAllowedUserSchema),
   updateAllowedUserController.handle,
 );
 router.delete(
   '/allowed/:userId',
   authMiddleware,
+  adminMiddleware,
   requestValidator(deactivateAllowedUserSchema),
   deactivateAllowedUserController.handle,
 );
 router.patch(
   '/:userId/password-reset',
   authMiddleware,
+  adminMiddleware,
   requestValidator(togglePasswordResetSchema),
   togglePasswordResetController.handle,
 );

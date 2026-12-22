@@ -4,10 +4,12 @@ import { Segments } from '../../../middleware/request-validator.middleware';
 export interface ListTasksUseCaseDTO {
   status?: 'Agendado' | 'Hoje' | 'Vencido' | 'Cancelado' | 'Concluído';
   assignedToId?: string;
+  createdById?: string;
   companyId?: string;
   ticketId?: string;
   clientId?: string;
   isInternal?: boolean;
+  watchedOnly?: boolean;
   page: number;
   pageSize: number;
 }
@@ -18,10 +20,12 @@ export const listTasksSchema = {
   [Segments.QUERY]: Joi.object({
     status: Joi.string().valid('Agendado', 'Hoje', 'Vencido', 'Cancelado', 'Concluído'),
     assignedToId: uuid,
+    createdById: uuid,
     companyId: uuid,
     ticketId: uuid,
     clientId: uuid,
     isInternal: Joi.boolean(),
+    watchedOnly: Joi.boolean(),
     page: Joi.number().integer().min(1).default(1),
     pageSize: Joi.number().integer().min(1).max(100).default(30),
   }).required(),

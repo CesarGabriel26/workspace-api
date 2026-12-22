@@ -50,6 +50,8 @@ export default class ListClosedTicketsUseCase {
           'client.pushname',
           'company.name',
           'company.tradeName',
+          'company.code',
+          'company.cnpj',
           'channel.key',
           'channel.name',
           'channel.type',

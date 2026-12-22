@@ -14,6 +14,7 @@ export default class GetTechnicalSheetUseCase {
       companyName: company.name,
       tradeName: company.tradeName ?? null,
       code: company.code ?? null,
+      cnpj: company.cnpj ?? null,
       technicalSheet: company.technicalSheet ?? '',
       updatedBy: company.technicalSheetUpdatedBy ?? null,
       updatedAt: company.technicalSheetUpdatedAt ?? null,

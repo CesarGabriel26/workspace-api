@@ -14,6 +14,7 @@ export default class GetTicketUseCase {
           'closeReason', 'closeActivity', 'resolutionStatus', 'obs', 'isHibernated',
           'createdAt', 'updatedAt', 'client.id', 'client.name', 'client.pushname',
           'client.phone', 'client.profilePicUrl', 'company.id', 'company.name',
+          'company.tradeName', 'company.code', 'company.cnpj',
           'channel.id', 'channel.key', 'channel.name', 'channel.type',
           'acceptedBy.id', 'acceptedBy.username', 'closedBy.id', 'closedBy.username',
           'labels.id', 'labels.name', 'labels.color',
