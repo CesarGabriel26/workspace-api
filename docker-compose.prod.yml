@@ -2,7 +2,7 @@
 # Requer rede compartilhada: docker network create sunny-workspace-net
 services:
   postgres:
-    image: postgres:17
+    image: postgres:17-alpine
     container_name: sunny-workspace-pg
     environment:
       POSTGRES_USER: ${PGUSER:-postgres}
