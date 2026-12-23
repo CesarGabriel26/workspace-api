@@ -1,8 +1,8 @@
-import { randomUUID } from 'crypto';
 import { getRepository } from '@raymondfox/lite-orm';
 import { Company, Message, Task, TaskNotification, Ticket, User } from '../../../entities';
 import { socketEmitter } from '../../../services/realtime/socket-emitter.service';
 import { httpError } from '../../../utils/http-error.util';
+import { nextTaskCode } from '../../../utils/task-code.util';
 import { TicketActor } from '../ticket.helpers';
 import { CreateTaskFromTicketDTO } from './createTaskFromTicketUseCaseDTO';
 
@@ -17,7 +17,7 @@ export default class CreateTaskFromTicketUseCase {
     }
 
     const company = ticket.companyId ? await getRepository(Company).findById(ticket.companyId) : null;
-    const taskCode = `TSK-${Date.now()}-${randomUUID().slice(0, 8).toUpperCase()}`;
+    const taskCode = await nextTaskCode();
     const scheduledDate = dto.scheduledDate ? new Date(`${dto.scheduledDate.slice(0, 10)}T00:00:00.000Z`) : null;
 
     const task = await getRepository(Task).insert({
@@ -33,7 +33,7 @@ export default class CreateTaskFromTicketUseCase {
       assignedToName: assignee.username,
       scheduledDate,
       scheduledTime: dto.scheduledTime ?? null,
-      status: scheduledDate ? 'Agendado' : 'Hoje',
+      status: scheduledDate ? 'Agendado' : 'Novo',
       ticketId: ticket.id,
       clientId: ticket.clientId,
       phoneNumber: ticket.phoneNumber ?? null,

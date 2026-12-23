@@ -1,7 +1,7 @@
 import { getRepository } from '@raymondfox/lite-orm';
-import { randomUUID } from 'crypto';
 import { Company, Client, Task, Ticket, User } from '../../../entities';
 import { workNotifications } from '../../../services/work-notifications.service';
+import { nextTaskCode } from '../../../utils/task-code.util';
 import { CreateTaskUseCaseDTO } from './createTaskUseCaseDTO';
 
 function httpError(status: number, message: string, code: string) {
@@ -46,12 +46,12 @@ export default class CreateTaskUseCase {
     const companyName = company?.name ?? null;
     const phoneNumber = client?.phone ?? null;
 
-    const taskCode = `TSK-${Date.now()}-${randomUUID().slice(0, 8).toUpperCase()}`;
+    const taskCode = await nextTaskCode();
     const createdBy = await userRepository.findById(authenticatedUserId);
     const scheduledDate = dto.scheduledDate
       ? new Date(typeof dto.scheduledDate === 'string' ? `${dto.scheduledDate.slice(0, 10)}T00:00:00.000Z` : dto.scheduledDate)
       : null;
-    const status = scheduledDate ? 'Agendado' : 'Hoje';
+    const status = scheduledDate ? 'Agendado' : 'Novo';
 
     const created = await taskRepository.insert({
       taskCode,

@@ -8,7 +8,13 @@ export default class ListTasksUseCase {
     const filters: Record<string, unknown> = {};
     if (dto.assignedToId) filters.assignedToId = dto.assignedToId;
     if (dto.createdById) filters.createdById = dto.createdById;
-    if (dto.status) filters.status = dto.status;
+    if (dto.status && dto.status !== 'Vencido') filters.status = dto.status;
+    if (dto.status === 'Vencido') {
+      const startOfToday = new Date();
+      startOfToday.setHours(0, 0, 0, 0);
+      filters.status = { $in: ['Novo', 'Ciência', 'Agendado'] };
+      filters.scheduledDate = { $lt: startOfToday };
+    }
     if (dto.companyId) filters.companyId = dto.companyId;
     if (dto.ticketId) filters.ticketId = dto.ticketId;
     if (dto.clientId) filters.clientId = dto.clientId;

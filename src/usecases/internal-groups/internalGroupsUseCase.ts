@@ -123,6 +123,14 @@ export default class InternalGroupsUseCase {
         g.updated_at AS "updatedAt",
         COALESCE(
           (
+            SELECT array_agg(gm.user_id ORDER BY gm.joined_at ASC)
+            FROM internal_group_members gm
+            WHERE gm.group_id = g.id
+          ),
+          ARRAY[]::uuid[]
+        ) AS "memberIds",
+        COALESCE(
+          (
             SELECT jsonb_agg(
               jsonb_build_object(
                 'id', c.id,
@@ -210,6 +218,7 @@ export default class InternalGroupsUseCase {
       color?: string;
       visibility?: InternalGroupVisibility;
       departmentId?: string | null;
+      memberIds?: string[];
     },
   ) {
     const name = (input.name || '').trim();
@@ -258,6 +267,18 @@ export default class InternalGroupsUseCase {
       [group.id, actor.userId],
     );
 
+    if (Array.isArray(input.memberIds) && input.memberIds.length > 0) {
+      const validIds = Array.from(
+        new Set(input.memberIds.filter((id) => isUuid(id) && id !== actor.userId)),
+      );
+      for (const memberId of validIds) {
+        await db.query(
+          `INSERT INTO internal_group_members (group_id, user_id, role) VALUES ($1::uuid, $2::uuid, 'member') ON CONFLICT DO NOTHING`,
+          [group.id, memberId],
+        );
+      }
+    }
+
     const recipients = await this.getRecipientUserIds(group);
     socketEmitter.emitToUsers(recipients, 'internal-group:updated', { groupId: group.id });
 
@@ -275,9 +296,11 @@ export default class InternalGroupsUseCase {
       color: string;
       visibility: InternalGroupVisibility;
       isArchived: boolean;
+      memberIds: string[];
     }>,
   ) {
     const group = await this.assertGroupAccess(actor, groupId);
+    const previousRecipients = await this.getRecipientUserIds(group);
     const patch: Record<string, unknown> = {};
     if (input.name !== undefined && input.name.trim()) patch.name = input.name.trim();
     if (input.description !== undefined) patch.description = input.description.trim();
@@ -292,8 +315,34 @@ export default class InternalGroupsUseCase {
       await getRepository(InternalGroup).update({ id: group.id }, patch);
     }
 
+    if (Array.isArray(input.memberIds)) {
+      const db = getPool();
+      const desiredIds = new Set(input.memberIds.filter((id) => isUuid(id)));
+      desiredIds.add(actor.userId);
+      if (group.createdById && isUuid(group.createdById)) {
+        desiredIds.add(group.createdById);
+      }
+      const idArray = Array.from(desiredIds);
+      await db.query(
+        `DELETE FROM internal_group_members
+          WHERE group_id = $1::uuid
+            AND NOT (user_id = ANY($2::uuid[]))`,
+        [group.id, idArray],
+      );
+      for (const memberId of idArray) {
+        const role = memberId === group.createdById ? 'owner' : 'member';
+        await db.query(
+          `INSERT INTO internal_group_members (group_id, user_id, role)
+           VALUES ($1::uuid, $2::uuid, $3)
+           ON CONFLICT (group_id, user_id) DO NOTHING`,
+          [group.id, memberId, role],
+        );
+      }
+    }
+
     const updated = (await getRepository(InternalGroup).findById(group.id)) || group;
-    const recipients = await this.getRecipientUserIds(updated);
+    const nextRecipients = await this.getRecipientUserIds(updated);
+    const recipients = Array.from(new Set([...previousRecipients, ...nextRecipients]));
     socketEmitter.emitToUsers(recipients, 'internal-group:updated', { groupId: group.id });
 
     const list = await this.listGroups(actor.userId, actor.role === 'admin');

@@ -7,7 +7,8 @@ export default class KbCategoriesController {
 
   list = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
     try {
-      const publicOnly = req.query.publicOnly === '1' || req.query.publicOnly === 'true';
+      const rawPublicOnly = req.query.publicOnly as unknown;
+      const publicOnly = rawPublicOnly === true || rawPublicOnly === '1' || rawPublicOnly === 'true';
       const items = await this.useCase.list(publicOnly ? undefined : req.auth);
       res.status(200).json(items);
     } catch (error) {

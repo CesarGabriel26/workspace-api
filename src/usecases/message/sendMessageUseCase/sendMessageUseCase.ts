@@ -215,6 +215,9 @@ export default class SendMessageUseCase {
     if (replyToPreview && !created.replyToMessage) {
       created.replyToMessage = replyToPreview as Message;
     }
+    if (!created.senderUser) {
+      created.senderUser = { id: actor.userId, username: actor.username } as User;
+    }
 
     // Atualiza updated_at do ticket para subir na fila
     await getPool().query(`UPDATE tickets SET updated_at = NOW() WHERE id = $1`, [ticket.id]);

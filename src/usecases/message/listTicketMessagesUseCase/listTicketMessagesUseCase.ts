@@ -47,7 +47,7 @@ export default class ListTicketMessagesUseCase {
 
       const hasMore = batch.length > limit;
       const sliced = (hasMore ? batch.slice(0, limit) : batch).reverse();
-      const hydrated = await this.hydrateReplies(sliced);
+      const hydrated = await this.hydrateMessages(sliced);
 
       return {
         items: hydrated,
@@ -68,35 +68,50 @@ export default class ListTicketMessagesUseCase {
 
     return {
       ...result,
-      items: await this.hydrateReplies(result.items),
+      items: await this.hydrateMessages(result.items),
     };
   }
 
-  private async hydrateReplies(messages: Message[]) {
+  private async hydrateMessages(messages: Message[]) {
     const replyIds = Array.from(
       new Set(messages.map((m) => m.replyToMessageId).filter((id): id is string => Boolean(id))),
     );
-    if (!replyIds.length) {
+    const senderIds = Array.from(
+      new Set(messages.map((m) => m.senderUserId).filter((id): id is string => Boolean(id))),
+    );
+
+    if (!replyIds.length && !senderIds.length) {
       return messages;
     }
 
-    const { rows } = await getPool().query<{
-      id: string;
-      body: string;
-      type: string;
-      direction: string;
-      deleted: boolean;
-      file_name: string | null;
-      timestamp: Date;
-    }>(
-      `SELECT id, body, type, direction, deleted, file_name, timestamp
-       FROM messages
-       WHERE id = ANY($1::uuid[])`,
-      [replyIds],
-    );
+    const db = getPool();
+    const [replyRes, userRes] = await Promise.all([
+      replyIds.length
+        ? db.query<{
+            id: string;
+            body: string;
+            type: string;
+            direction: string;
+            deleted: boolean;
+            file_name: string | null;
+            timestamp: Date;
+          }>(
+            `SELECT id, body, type, direction, deleted, file_name, timestamp
+             FROM messages
+             WHERE id = ANY($1::uuid[])`,
+            [replyIds],
+          )
+        : Promise.resolve({ rows: [] }),
+      senderIds.length
+        ? db.query<{ id: string; username: string }>(
+            `SELECT id, username FROM users WHERE id = ANY($1::uuid[])`,
+            [senderIds],
+          )
+        : Promise.resolve({ rows: [] }),
+    ]);
 
-    const byId = new Map(
-      rows.map((row) => [
+    const replyById = new Map(
+      replyRes.rows.map((row) => [
         row.id,
         {
           id: row.id,
@@ -110,9 +125,14 @@ export default class ListTicketMessagesUseCase {
       ]),
     );
 
+    const userById = new Map(
+      userRes.rows.map((row) => [row.id, { id: row.id, username: row.username }]),
+    );
+
     return messages.map((msg) => ({
       ...msg,
-      replyToMessage: msg.replyToMessageId ? byId.get(msg.replyToMessageId) ?? null : null,
+      replyToMessage: msg.replyToMessageId ? replyById.get(msg.replyToMessageId) ?? null : null,
+      senderUser: msg.senderUserId ? userById.get(msg.senderUserId) ?? null : null,
     }));
   }
 }

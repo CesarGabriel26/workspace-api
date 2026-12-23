@@ -28,7 +28,7 @@ const updateTaskSchema = {
 const statusSchema = {
   [Segments.PARAMS]: Joi.object({ taskId: Joi.string().uuid().required() }),
   [Segments.BODY]: Joi.object({
-    status: Joi.string().valid('Agendado', 'Hoje', 'Vencido', 'Cancelado', 'Concluído').required(),
+    status: Joi.string().valid('Novo', 'Ciência', 'Agendado', 'Cancelado', 'Concluído').required(),
     completionDescription: Joi.string().allow('').max(10000),
   }).required(),
 };

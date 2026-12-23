@@ -17,7 +17,7 @@ import { workNotifications } from '../../../services/work-notifications.service'
 import { sanitizeFileName } from '../../../utils/media.util';
 
 type Actor = Pick<NonNullable<AuthenticatedRequest['auth']>, 'userId' | 'username'>;
-const TASK_STATUSES = ['Agendado', 'Hoje', 'Vencido', 'Cancelado', 'Concluído'] as const;
+const TASK_STATUSES = ['Novo', 'Ciência', 'Agendado', 'Cancelado', 'Concluído'] as const;
 
 function httpError(status: number, message: string, code: string) {
   return Object.assign(new Error(message), { status, code });
@@ -121,7 +121,12 @@ export default class ManageTasksUseCase {
     }
     if (input.scheduledDate !== undefined) {
       patch.scheduledDate = input.scheduledDate ? new Date(String(input.scheduledDate).slice(0, 10) + 'T00:00:00.000Z') : null;
-      if (patch.scheduledDate && current.status !== 'Concluído' && current.status !== 'Cancelado') patch.status = 'Agendado';
+      if (patch.scheduledDate && current.status !== 'Concluído' && current.status !== 'Cancelado') {
+        patch.status = 'Agendado';
+      } else if (!patch.scheduledDate && current.status === 'Agendado') {
+        const existingAcks = await getRepository(TaskAcknowledgment).find({ filters: { taskId } });
+        patch.status = existingAcks.length > 0 ? 'Ciência' : 'Novo';
+      }
     }
     if (input.scheduledTime !== undefined) patch.scheduledTime = input.scheduledTime || null;
     if (input.assignedToId && input.assignedToId !== current.assignedToId) {
@@ -147,26 +152,32 @@ export default class ManageTasksUseCase {
     }
     const current = await getTaskOrThrow(taskId);
     assertTaskEditable(current);
-    const completed = status === 'Concluído';
+    const finalized = status === 'Concluído' || status === 'Cancelado';
     const patch: Partial<Task> = {
       status: status as Task['status'],
-      completionDescription: completed ? completionDescription?.trim() || null : null,
-      completedById: completed ? actor.userId : null,
-      completedByName: completed ? actor.username : null,
-      completedAt: completed ? new Date() : null,
+      completionDescription: finalized ? completionDescription?.trim() || null : null,
+      completedById: finalized ? actor.userId : null,
+      completedByName: finalized ? actor.username : null,
+      completedAt: finalized ? new Date() : null,
       updatedAt: new Date(),
     };
     const [updated] = await getRepository(Task).update({ id: taskId }, patch);
     const result = updated ?? { ...current, ...patch };
+    const actionLabel =
+      status === 'Concluído'
+        ? `${actor.username} concluiu a tarefa`
+        : status === 'Cancelado'
+          ? `${actor.username} cancelou a tarefa`
+          : `${actor.username} alterou o status para ${status}`;
     await getRepository(TaskComment).insert({
       taskId,
-      comment: `${actor.username} alterou o status para ${status}${completionDescription ? `: ${completionDescription.trim()}` : ''}`,
+      comment: `${actionLabel}${completionDescription?.trim() ? `: ${completionDescription.trim()}` : ''}`,
       createdById: actor.userId,
       createdByName: actor.username,
       type: 'system',
       mentions: [],
     });
-    await notifyUsers(result, actor, 'status_change', `${actor.username} alterou o status para ${status}.`, [result.assignedToId, result.createdById], 'author');
+    await notifyUsers(result, actor, 'status_change', `${actionLabel}.`, [result.assignedToId, result.createdById], 'author');
     socketEmitter.emitToUser(result.assignedToId || '', 'task:updated', result);
     return result;
   }
@@ -237,8 +248,31 @@ export default class ManageTasksUseCase {
     const repo = getRepository(TaskAcknowledgment);
     const existing = await repo.findOne({ filters: { taskId, userId: actor.userId } });
     const acknowledgment = existing || await repo.insert({ taskId, userId: actor.userId });
-    if (!existing) await notifyUsers(task, actor, 'acknowledged', `${actor.username} confirmou ciência da tarefa.`, [task.createdById], 'author');
-    return { taskId, acknowledgment };
+
+    let result = task;
+    const rawStatus = task.status as string;
+    if (rawStatus === 'Novo' || rawStatus === 'Hoje') {
+      const [updated] = await getRepository(Task).update(
+        { id: taskId },
+        { status: 'Ciência', updatedAt: new Date() },
+      );
+      result = updated ?? { ...task, status: 'Ciência' };
+      socketEmitter.emitToUser(result.assignedToId || '', 'task:updated', result);
+    }
+
+    if (!existing) {
+      await getRepository(TaskComment).insert({
+        taskId,
+        comment: `${actor.username} confirmou ciência da tarefa.`,
+        createdById: actor.userId,
+        createdByName: actor.username,
+        type: 'system',
+        mentions: [],
+      });
+      await notifyUsers(result, actor, 'acknowledged', `${actor.username} confirmou ciência da tarefa.`, [task.createdById], 'author');
+    }
+
+    return { taskId, acknowledgment, task: result };
   }
 
   async listNotifications(userId: string, actor: Actor, unreadOnly: boolean, page: number, pageSize: number) {

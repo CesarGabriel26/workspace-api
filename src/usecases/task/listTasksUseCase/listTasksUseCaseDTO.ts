@@ -2,7 +2,7 @@ import Joi from 'joi';
 import { Segments } from '../../../middleware/request-validator.middleware';
 
 export interface ListTasksUseCaseDTO {
-  status?: 'Agendado' | 'Hoje' | 'Vencido' | 'Cancelado' | 'Concluído';
+  status?: 'Novo' | 'Ciência' | 'Agendado' | 'Vencido' | 'Cancelado' | 'Concluído';
   assignedToId?: string;
   createdById?: string;
   companyId?: string;
@@ -18,7 +18,7 @@ const uuid = Joi.string().guid({ version: ['uuidv4', 'uuidv5'] });
 
 export const listTasksSchema = {
   [Segments.QUERY]: Joi.object({
-    status: Joi.string().valid('Agendado', 'Hoje', 'Vencido', 'Cancelado', 'Concluído'),
+    status: Joi.string().valid('Novo', 'Ciência', 'Agendado', 'Vencido', 'Cancelado', 'Concluído'),
     assignedToId: uuid,
     createdById: uuid,
     companyId: uuid,

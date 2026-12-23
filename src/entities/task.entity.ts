@@ -4,7 +4,7 @@ import { User } from './user.entity';
 import { Ticket } from './ticket.entity';
 import { Client } from './client.entity';
 
-export type TaskStatus = 'Agendado' | 'Hoje' | 'Vencido' | 'Cancelado' | 'Concluído';
+export type TaskStatus = 'Novo' | 'Ciência' | 'Agendado' | 'Cancelado' | 'Concluído' | 'Vencido';
 export type TaskCommentType = 'comment' | 'system';
 export type TaskNotificationType =
   | 'assigned'

@@ -74,18 +74,25 @@ class WorkspaceSchedulerService {
         createdById: string | null;
         createdAt: Date;
       }>(
-        `UPDATE tasks
-         SET status = 'Vencido', updated_at = NOW()
-         WHERE status = 'Agendado'
-           AND scheduled_date IS NOT NULL
-           AND scheduled_date::date < CURRENT_DATE
-         RETURNING
-           id,
-           task_code AS "taskCode",
-           title,
-           assigned_to_id AS "assignedToId",
-           created_by_id AS "createdById",
-           created_at AS "createdAt"`,
+        `SELECT
+           t.id,
+           t.task_code AS "taskCode",
+           t.title,
+           t.assigned_to_id AS "assignedToId",
+           t.created_by_id AS "createdById",
+           t.created_at AS "createdAt"
+         FROM tasks t
+         WHERE t.status IN ('Novo', 'Ciência', 'Agendado')
+           AND t.scheduled_date IS NOT NULL
+           AND t.scheduled_date::date < CURRENT_DATE
+           AND NOT EXISTS (
+             SELECT 1
+             FROM work_item_activities a
+             WHERE a.entity_type = 'task'
+               AND a.entity_id = t.id
+               AND a.action_type = 'overdue'
+               AND a.created_at >= t.updated_at
+           )`,
       );
 
       for (const task of res.rows) {
@@ -93,10 +100,10 @@ class WorkspaceSchedulerService {
           .recordActivityAndNotify({
             entityType: 'task',
             entityId: task.id,
-            actionType: 'status_changed',
+            actionType: 'overdue',
             actorId: null,
             actorName: 'Sistema',
-            message: 'Tarefa venceu o prazo agendado e passou para Vencido',
+            message: 'Prazo agendado da tarefa venceu (status derivado: Vencido)',
             cardCode: task.taskCode,
             cardTitle: task.title,
             boardLabel: 'Tarefas',
@@ -109,7 +116,7 @@ class WorkspaceSchedulerService {
 
       this.lastRuns['overdueTasks'] = new Date().toISOString();
       if (res.rows.length > 0) {
-        log.info(`Tarefas marcadas como Vencido: ${res.rows.length}`);
+        log.info(`Notificações de tarefas vencidas disparadas: ${res.rows.length}`);
       }
       return res.rows.length;
     } catch (err: any) {
