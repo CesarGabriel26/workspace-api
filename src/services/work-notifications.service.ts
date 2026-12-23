@@ -1,7 +1,15 @@
 import { getPool } from '@raymondfox/lite-orm';
 import { socketEmitter } from './realtime/socket-emitter.service';
 
-export type WorkEntityType = 'development' | 'task';
+export const WORK_ENTITY_TYPES = [
+  'development',
+  'task',
+  'dev_request',
+  'ticket',
+  'internal_channel',
+] as const;
+
+export type WorkEntityType = (typeof WORK_ENTITY_TYPES)[number];
 
 export interface WorkWatcherUser {
   id: string;

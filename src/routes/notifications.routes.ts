@@ -1,6 +1,10 @@
 import { Router } from 'express';
 import { AuthenticatedRequest, authMiddleware } from '../middleware/auth.middleware';
-import { workNotifications, WorkEntityType } from '../services/work-notifications.service';
+import {
+  WORK_ENTITY_TYPES,
+  workNotifications,
+  WorkEntityType,
+} from '../services/work-notifications.service';
 
 const router = Router();
 
@@ -42,7 +46,7 @@ router.patch('/:id/read', async (req: AuthenticatedRequest, res, next) => {
 router.get('/activities/:entityType/:entityId', async (req, res, next) => {
   try {
     const entityType = String(req.params.entityType) as WorkEntityType;
-    if (entityType !== 'development' && entityType !== 'task') {
+    if (!WORK_ENTITY_TYPES.includes(entityType)) {
       res.status(400).json({ message: 'entityType inválido.' });
       return;
     }

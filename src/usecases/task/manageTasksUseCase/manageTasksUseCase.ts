@@ -15,6 +15,7 @@ import { env } from '../../../config/env';
 import { socketEmitter } from '../../../services/realtime/socket-emitter.service';
 import { workNotifications } from '../../../services/work-notifications.service';
 import { sanitizeFileName } from '../../../utils/media.util';
+import { resolveMentionedUsers } from '../../../utils/mentions.util';
 
 type Actor = Pick<NonNullable<AuthenticatedRequest['auth']>, 'userId' | 'username'>;
 const TASK_STATUSES = ['Novo', 'Ciência', 'Agendado', 'Cancelado', 'Concluído'] as const;
@@ -32,6 +33,25 @@ async function getTaskOrThrow(taskId: string): Promise<Task> {
 function assertTaskEditable(task: Task): void {
   if (task.status === 'Concluído' || task.status === 'Cancelado') {
     throw httpError(409, 'A tarefa foi finalizada e não pode mais ser alterada.', 'TASK_FINALIZED');
+  }
+}
+
+async function emitTaskEvent(
+  task: Pick<Task, 'id' | 'assignedToId' | 'createdById'>,
+  event: 'task:updated' | 'task:comment',
+  payload: unknown,
+  extraUserIds: Array<string | null | undefined> = [],
+) {
+  const watchers = await workNotifications.listWatchers('task', task.id);
+  const recipients = Array.from(
+    new Set(
+      [task.assignedToId, task.createdById, ...watchers.map((w) => w.id), ...extraUserIds].filter(
+        (id): id is string => Boolean(id),
+      ),
+    ),
+  );
+  if (recipients.length > 0) {
+    socketEmitter.emitToUsers(recipients, event, payload);
   }
 }
 
@@ -142,7 +162,7 @@ export default class ManageTasksUseCase {
       await notifyUsers(result, actor, 'assigned', `${actor.username} atribuiu a tarefa a você.`, [patch.assignedToId]);
     }
     await notifyUsers(result, actor, 'edited', `${actor.username} atualizou a tarefa.`, [result.assignedToId, result.createdById], 'author');
-    socketEmitter.emitToUser(result.assignedToId || '', 'task:updated', result);
+    await emitTaskEvent(result, 'task:updated', result, [current.assignedToId]);
     return result;
   }
 
@@ -178,7 +198,7 @@ export default class ManageTasksUseCase {
       mentions: [],
     });
     await notifyUsers(result, actor, 'status_change', `${actionLabel}.`, [result.assignedToId, result.createdById], 'author');
-    socketEmitter.emitToUser(result.assignedToId || '', 'task:updated', result);
+    await emitTaskEvent(result, 'task:updated', result);
     return result;
   }
 
@@ -187,18 +207,40 @@ export default class ManageTasksUseCase {
     assertTaskEditable(task);
     const text = comment.trim();
     if (!text) throw httpError(400, 'O comentário não pode ficar vazio.', 'EMPTY_COMMENT');
+
+    const activeUsers = await getRepository(User).find({ filters: { isActive: true } });
+    const resolved = resolveMentionedUsers(text, mentions, activeUsers, actor.userId);
+    const mentioned = resolved.userIds;
+
     const created = await getRepository(TaskComment).insert({
       taskId,
       comment: text,
       createdById: actor.userId,
       createdByName: actor.username,
       type: 'comment',
-      mentions: mentions || [],
+      mentions: mentioned,
     });
-    const mentioned = (mentions || []).filter((id) => id !== actor.userId);
-    await notifyUsers(task, actor, 'comment', `${actor.username} comentou na tarefa.`, [task.assignedToId, task.createdById], 'author');
-    await notifyUsers(task, actor, 'mentioned', `${actor.username} mencionou você na tarefa.`, mentioned, 'mentioned');
-    socketEmitter.emitToUser(task.assignedToId || '', 'task:comment', { taskId, comment: created });
+    const snippet = text.length > 140 ? `${text.slice(0, 140)}…` : text;
+    if (mentioned.length > 0) {
+      await notifyUsers(
+        task,
+        actor,
+        'mentioned',
+        `${actor.username} mencionou você: "${snippet}"`,
+        [task.assignedToId, task.createdById, ...mentioned],
+        'mentioned',
+      );
+    } else {
+      await notifyUsers(
+        task,
+        actor,
+        'comment',
+        `${actor.username} comentou: "${snippet}"`,
+        [task.assignedToId, task.createdById],
+        'author',
+      );
+    }
+    await emitTaskEvent(task, 'task:comment', { taskId, comment: created }, mentioned);
     return created;
   }
 
@@ -222,7 +264,7 @@ export default class ManageTasksUseCase {
     });
     const result = updated ?? { ...task, assignedToId: user.id, assignedToName: user.username };
     await notifyUsers(result, actor, 'transfer', `${actor.username} transferiu a tarefa para você.`, [user.id]);
-    socketEmitter.emitToUser(user.id, 'task:updated', result);
+    await emitTaskEvent(result, 'task:updated', result, [task.assignedToId]);
     return result;
   }
 
@@ -238,7 +280,7 @@ export default class ManageTasksUseCase {
     });
     const result = updated ?? { ...task, scheduledDate: date, scheduledTime, status: 'Agendado' as const };
     await notifyUsers(result, actor, 'scheduled', `${actor.username} agendou a tarefa.`, [result.assignedToId]);
-    socketEmitter.emitToUser(result.assignedToId || '', 'task:updated', result);
+    await emitTaskEvent(result, 'task:updated', result);
     return result;
   }
 
@@ -257,7 +299,7 @@ export default class ManageTasksUseCase {
         { status: 'Ciência', updatedAt: new Date() },
       );
       result = updated ?? { ...task, status: 'Ciência' };
-      socketEmitter.emitToUser(result.assignedToId || '', 'task:updated', result);
+      await emitTaskEvent(result, 'task:updated', result);
     }
 
     if (!existing) {

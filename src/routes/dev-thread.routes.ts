@@ -65,11 +65,15 @@ router.get('/:threadId/comments', async (req, res, next) => {
 
 router.post('/:threadId/comments', async (req: AuthenticatedRequest, res, next) => {
   try {
+    const mentions = Array.isArray(req.body?.mentions)
+      ? req.body.mentions.filter((id: unknown): id is string => typeof id === 'string')
+      : undefined;
     const created = await useCase.addComment(
       String(req.params.threadId),
       req.body?.comment,
       { userId: req.auth!.userId, username: req.auth!.username },
       req.body?.sourceRequestId,
+      mentions,
     );
     res.status(201).json(created);
   } catch (err) {

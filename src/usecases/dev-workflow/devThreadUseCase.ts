@@ -1,13 +1,14 @@
 import { randomUUID } from 'crypto';
 import { getPool, getRepository } from '@raymondfox/lite-orm';
 import { env } from '../../config/env';
-import { DEV_STATUS_LABELS } from '../../constants/dev-workflow.constants';
+import { DEV_REQUEST_STATUS_LABELS, DEV_STATUS_LABELS } from '../../constants/dev-workflow.constants';
 import { DevAttachment, DevComment, DevThread, User } from '../../entities';
 import { deleteObject, getObjectData, uploadObject } from '../../infra/storage';
 import { socketEmitter } from '../../services/realtime/socket-emitter.service';
 import { workNotifications } from '../../services/work-notifications.service';
 import { httpError } from '../../utils/http-error.util';
 import { sanitizeFileName } from '../../utils/media.util';
+import { resolveMentionedUsers } from '../../utils/mentions.util';
 
 export interface DevActor {
   userId: string;
@@ -74,6 +75,7 @@ export default class DevThreadUseCase {
     text: string,
     actor: DevActor,
     sourceRequestId?: string | null,
+    explicitMentions?: string[],
   ) {
     const comment = (text || '').trim();
     if (!comment) {
@@ -83,37 +85,32 @@ export default class DevThreadUseCase {
     const thread = await getRepository(DevThread).findById(threadId);
     if (!thread) throw httpError(404, 'Thread de comentários não encontrada.', 'THREAD_NOT_FOUND');
 
-    const mentions = extractMentions(comment);
+    const activeUsers = await getRepository(User).find({ filters: { isActive: true } });
+    const resolved = resolveMentionedUsers(comment, explicitMentions, activeUsers, actor.userId);
+    const mentionedUserIds = resolved.userIds;
+    const mentionLabels = resolved.usernames.length > 0 ? resolved.usernames : extractMentions(comment);
+
     const created = await getRepository(DevComment).insert({
       threadId,
       sourceRequestId: sourceRequestId ?? null,
       comment,
       type: 'comment',
-      mentions,
+      mentions: mentionLabels,
       createdById: actor.userId,
       createdByName: actor.username,
     });
 
-    const mentionedUserIds: string[] = [];
-    if (mentions.length > 0) {
-      const users = await getRepository(User).find({ filters: { isActive: true } });
-      const lowerMentions = new Set(mentions.map((m) => m.toLowerCase()));
-      for (const u of users) {
-        if (u.id === actor.userId) continue;
-        const uname = (u.username || '').toLowerCase();
-        const firstPart = uname.split(/\s+/)[0];
-        if (lowerMentions.has(uname) || lowerMentions.has(firstPart)) {
-          mentionedUserIds.push(u.id);
-          socketEmitter.emitToUser(u.id, 'dev-thread:mention', {
-            threadId,
-            comment: created,
-            mentionedBy: actor.username,
-          });
-        }
-      }
+    for (const userId of mentionedUserIds) {
+      socketEmitter.emitToUser(userId, 'dev-thread:mention', {
+        threadId,
+        comment: created,
+        mentionedBy: actor.username,
+      });
     }
 
-    // Se a thread pertence a uma demanda no Kanban, notifica todos os seguidores, responsável, autor e mencionados
+    const snippet = comment.length > 140 ? `${comment.slice(0, 140)}…` : comment;
+
+    // 1) Se a thread pertence a uma demanda no Kanban, notifica seguidores, responsável, autor e mencionados
     const devRes = await getPool().query<{
       id: string;
       dev_code: string;
@@ -132,14 +129,13 @@ export default class DevThreadUseCase {
     );
     const dev = devRes.rows[0];
     if (dev) {
-      const snippet = comment.length > 140 ? `${comment.slice(0, 140)}…` : comment;
       await workNotifications.recordActivityAndNotify({
         entityType: 'development',
         entityId: dev.id,
         actionType: mentionedUserIds.length > 0 ? 'mentioned' : 'commented',
         actorId: actor.userId,
         actorName: actor.username,
-        message: `Comentou: "${snippet}"`,
+        message: mentionedUserIds.length > 0 ? `Mencionou você: "${snippet}"` : `Comentou: "${snippet}"`,
         cardCode: dev.dev_code,
         cardTitle: dev.title,
         boardLabel: 'Desenvolvimento',
@@ -147,6 +143,43 @@ export default class DevThreadUseCase {
         startedAt: dev.started_at || dev.created_at,
         extraRecipientIds: [dev.assigned_to_id, dev.created_by_id, ...mentionedUserIds],
       });
+    } else {
+      // 2) Se ainda é uma Solicitação (sem demanda no Kanban), registra e notifica na central unificada
+      const reqRes = await getPool().query<{
+        id: string;
+        request_code: string;
+        title: string;
+        status: string;
+        assigned_to_id: string | null;
+        created_by_id: string | null;
+        created_at: Date;
+      }>(
+        `SELECT id, request_code, title, status, assigned_to_id, created_by_id, created_at
+         FROM dev_requests
+         WHERE thread_id = $1::uuid
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [threadId],
+      );
+      const reqItem = reqRes.rows[0];
+      if (reqItem) {
+        await workNotifications.recordActivityAndNotify({
+          entityType: 'dev_request',
+          entityId: reqItem.id,
+          actionType: mentionedUserIds.length > 0 ? 'mentioned' : 'commented',
+          actorId: actor.userId,
+          actorName: actor.username,
+          message: mentionedUserIds.length > 0 ? `Mencionou você: "${snippet}"` : `Comentou: "${snippet}"`,
+          cardCode: reqItem.request_code,
+          cardTitle: reqItem.title,
+          boardLabel: 'Solicitações',
+          listLabel:
+            DEV_REQUEST_STATUS_LABELS[reqItem.status as keyof typeof DEV_REQUEST_STATUS_LABELS] ||
+            reqItem.status,
+          startedAt: reqItem.created_at,
+          extraRecipientIds: [reqItem.assigned_to_id, reqItem.created_by_id, ...mentionedUserIds],
+        });
+      }
     }
 
     socketEmitter.emitToTickets('dev-thread:comment', { threadId, comment: created });

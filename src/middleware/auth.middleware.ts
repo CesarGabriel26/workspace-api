@@ -6,6 +6,7 @@ import { verifyToken } from '../utils/auth.utils';
 import logger from '../logger';
 
 const log = logger.scope('AuthMiddleware');
+const SESSION_ACTIVITY_THROTTLE_MS = 2 * 60 * 1000;
 
 export interface AuthenticatedRequest extends Request {
   auth?: {
@@ -69,10 +70,13 @@ export async function authMiddleware(
       });
     }
 
-    // Atualiza atividade da sessão em background sem bloquear a requisição
-    sessionRepo
-      .update({ id: session.id }, { lastActivity: new Date() })
-      .catch((err) => log.warn(`Falha ao atualizar lastActivity da sessão ${session.id}: ${err.message}`));
+    // Atualiza atividade da sessão em background com throttle (evita 1 write por request HTTP)
+    const lastActivityMs = session.lastActivity ? new Date(session.lastActivity).getTime() : 0;
+    if (!lastActivityMs || Date.now() - lastActivityMs >= SESSION_ACTIVITY_THROTTLE_MS) {
+      sessionRepo
+        .update({ id: session.id }, { lastActivity: new Date() })
+        .catch((err) => log.warn(`Falha ao atualizar lastActivity da sessão ${session.id}: ${err.message}`));
+    }
 
     req.auth = {
       userId: user.id,

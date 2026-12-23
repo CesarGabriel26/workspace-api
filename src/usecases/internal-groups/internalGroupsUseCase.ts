@@ -6,11 +6,14 @@ import {
   InternalGroupChannel,
   InternalGroupMessage,
   InternalGroupVisibility,
+  User,
 } from '../../entities';
 import { getObjectData, uploadObject } from '../../infra/storage';
 import { socketEmitter } from '../../services/realtime/socket-emitter.service';
+import { workNotifications } from '../../services/work-notifications.service';
 import { httpError } from '../../utils/http-error.util';
 import { inferMessageTypeFromMime, sanitizeFileName } from '../../utils/media.util';
+import { resolveMentionedUsers } from '../../utils/mentions.util';
 import { isUuid } from '../releases/systemUseCase';
 
 export interface InternalGroupActor {
@@ -670,6 +673,38 @@ export default class InternalGroupsUseCase {
       channelId: channel.id,
       message: hydrated,
     });
+
+    // Notifica usuários mencionados com @ no canal (respeitando quem tem acesso ao servidor)
+    if (body.includes('@') && recipients.length > 0) {
+      const recipientSet = new Set(recipients);
+      const activeUsers = await getRepository(User).find({ filters: { isActive: true } });
+      const eligibleUsers = activeUsers.filter((u) => recipientSet.has(u.id));
+      const { userIds: mentionedIds } = resolveMentionedUsers(
+        body,
+        undefined,
+        eligibleUsers,
+        actor.userId,
+      );
+      if (mentionedIds.length > 0) {
+        const snippet = body.length > 140 ? `${body.slice(0, 140)}…` : body;
+        await workNotifications
+          .recordActivityAndNotify({
+            entityType: 'internal_channel',
+            entityId: channel.id,
+            actionType: 'mentioned',
+            actorId: actor.userId,
+            actorName: actor.username,
+            message: `Mencionou você em #${channel.name}: "${snippet}"`,
+            cardCode: `#${channel.name}`,
+            cardTitle: `${group.name} · #${channel.name}`,
+            boardLabel: 'Chat Interno',
+            listLabel: `#${channel.name}`,
+            startedAt: created.timestamp,
+            extraRecipientIds: mentionedIds,
+          })
+          .catch(() => undefined);
+      }
+    }
 
     return hydrated;
   }

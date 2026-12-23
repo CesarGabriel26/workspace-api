@@ -4,8 +4,10 @@ import { env } from '../../../config/env';
 import { uploadObject } from '../../../infra/storage';
 import { channelDispatcher } from '../../../services/channels/channel-dispatcher.service';
 import { socketEmitter } from '../../../services/realtime/socket-emitter.service';
+import { workNotifications } from '../../../services/work-notifications.service';
 import { httpError } from '../../../utils/http-error.util';
 import { buildMediaStorageKey, inferMessageTypeFromMime, sanitizeFileName } from '../../../utils/media.util';
+import { resolveMentionedUsers } from '../../../utils/mentions.util';
 import { SendMessageDTO } from './sendMessageUseCaseDTO';
 
 export interface MessageSenderActor {
@@ -227,6 +229,36 @@ export default class SendMessageUseCase {
       channelId: channel.id,
       message: created,
     });
+
+    // Notifica colegas mencionados com @ em Notas Internas do atendimento
+    if (visibility === 'internal' && finalBody.includes('@')) {
+      const activeUsers = await getRepository(User).find({ filters: { isActive: true } });
+      const { userIds: mentionedIds } = resolveMentionedUsers(
+        finalBody,
+        undefined,
+        activeUsers,
+        actor.userId,
+      );
+      if (mentionedIds.length > 0) {
+        const snippet = finalBody.length > 140 ? `${finalBody.slice(0, 140)}…` : finalBody;
+        await workNotifications
+          .recordActivityAndNotify({
+            entityType: 'ticket',
+            entityId: ticket.id,
+            actionType: 'mentioned',
+            actorId: actor.userId,
+            actorName: actor.username,
+            message: `Mencionou você na nota interna: "${snippet}"`,
+            cardCode: `#${ticket.code}`,
+            cardTitle: client.name || ticket.phoneNumber || `Atendimento #${ticket.code}`,
+            boardLabel: 'Atendimento',
+            listLabel: 'Nota interna',
+            startedAt: ticket.openedAt || ticket.createdAt,
+            extraRecipientIds: mentionedIds,
+          })
+          .catch(() => undefined);
+      }
+    }
 
     return {
       message: created,

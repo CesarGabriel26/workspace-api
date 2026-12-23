@@ -1,4 +1,13 @@
-import { DevelopmentStatus } from '../entities';
+import { DevelopmentStatus, DevRequestStatus } from '../entities';
+
+export const DEV_REQUEST_STATUS_LABELS: Record<DevRequestStatus, string> = {
+  nova: 'Nova',
+  em_analise: 'Em análise',
+  aguardando_cliente: 'Aguardando cliente',
+  aprovada: 'Aprovada',
+  recusada: 'Recusada',
+  concluida: 'Concluída',
+};
 
 export const VALID_DEV_STATUSES: DevelopmentStatus[] = [
   'backlog',
