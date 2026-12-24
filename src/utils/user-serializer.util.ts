@@ -1,7 +1,12 @@
 import { Request } from 'express';
 import { User } from '../entities';
+import { presenceStore } from '../services/realtime/socket-emitter.service';
+import { formatWhatsAppPhoneDisplay } from './whatsapp-phone.util';
 
 export function sanitizeUser(user: User) {
+  const liveStatus = presenceStore.getUserStatus(user.id);
+  const liveIsOnline = liveStatus !== 'offline';
+
   return {
     id: user.id,
     username: user.username,
@@ -12,13 +17,14 @@ export function sanitizeUser(user: User) {
     signatureEnabled: user.signatureEnabled,
     whatsappEnabled: user.whatsappEnabled,
     phoneNumber: user.phoneNumber,
+    phoneNumberFormatted: formatWhatsAppPhoneDisplay(user.phoneNumber),
     notifyOnDuty: user.notifyOnDuty,
     notifyOnBusinessHours: user.notifyOnBusinessHours,
     webPushNotifyOnDuty: user.webPushNotifyOnDuty,
     webPushNotifyOnBusinessHours: user.webPushNotifyOnBusinessHours,
     notifyClientMessages: user.notifyClientMessages,
-    isOnline: user.isOnline,
-    userStatus: user.userStatus,
+    isOnline: liveIsOnline,
+    userStatus: liveStatus,
     lastSeen: user.lastSeen,
     isReset: user.isReset,
     isActive: user.isActive,

@@ -188,14 +188,17 @@ export async function queryHydratedInternalChats(userId: string, chatId?: string
     chatId ? [userId, chatId] : [userId],
   );
 
-  const onlineIds = new Set(presenceStore.getOnlineUserIds());
   return res.rows.map((row: any) => ({
     ...row,
     participants: Array.isArray(row.participants)
-      ? row.participants.map((u: any) => ({
-          ...u,
-          isOnline: onlineIds.has(u.id) || Boolean(u.isOnline),
-        }))
+      ? row.participants.map((u: any) => {
+          const liveStatus = presenceStore.getUserStatus(u.id);
+          return {
+            ...u,
+            isOnline: liveStatus !== 'offline',
+            userStatus: liveStatus,
+          };
+        })
       : [],
   }));
 }

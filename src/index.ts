@@ -1,10 +1,11 @@
 import { createServer } from 'http';
+import { getPool } from '@raymondfox/lite-orm';
 import { env } from './config/env';
 import logger from './logger';
 import { connectDatabase, disconnectDatabase, executeMigrations } from './infra/database';
 import { ensureStorageBucket } from './infra/storage';
 import { createApp } from './app';
-import { createSocket } from './socket';
+import { createSocket, stopPresenceSweep } from './socket';
 import { channelDispatcher } from './services/channels/channel-dispatcher.service';
 import { whatsappChannelManager } from './services/channels/whatsapp/whatsapp-channel.manager';
 import { workspaceScheduler } from './services/scheduler/workspace-scheduler.service';
@@ -18,6 +19,16 @@ async function startServer() {
     if (env.pg.runMigrationsOnStartup) {
       await executeMigrations();
     }
+
+    await getPool()
+      .query(
+        `UPDATE users
+         SET is_online = FALSE, user_status = 'offline'
+         WHERE is_online = TRUE OR user_status <> 'offline'`,
+      )
+      .catch((err) =>
+        log.warn(`Falha ao resetar presença inicial dos usuários: ${err?.message || String(err)}`),
+      );
 
     if (env.storage.enabled) {
       try {
@@ -49,6 +60,7 @@ async function startServer() {
       server.close(async () => {
         try {
           workspaceScheduler.stop();
+          stopPresenceSweep();
           await whatsappChannelManager.shutdownAll();
           if (typeof (socket as any).stop === 'function') {
             (socket as any).stop();

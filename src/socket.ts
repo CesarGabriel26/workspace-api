@@ -4,11 +4,45 @@ import { NodeSocketServer, SocketClient } from '@sunnysoft/sdk/socket/node';
 import { TaskNotification, User, UserSession } from './entities';
 import logger from './logger';
 import { verifyToken } from './utils/auth.utils';
-import { presenceStore, socketEmitter } from './services/realtime/socket-emitter.service';
+import {
+  PresenceTransition,
+  presenceStore,
+  socketEmitter,
+} from './services/realtime/socket-emitter.service';
 
 const log = logger.scope('SocketServer');
+const PRESENCE_SWEEP_INTERVAL_MS = 15_000;
 
 let socketInstance: NodeSocketServer | null = null;
+let presenceSweepTimer: ReturnType<typeof setInterval> | null = null;
+
+function persistAndBroadcastPresence(transition: PresenceTransition): void {
+  if (!transition.changed) return;
+  const now = new Date();
+  getRepository(User)
+    .update(
+      { id: transition.userId },
+      {
+        isOnline: transition.isOnline,
+        userStatus: transition.status,
+        lastSeen: now,
+      },
+    )
+    .then(() => {
+      socketEmitter.emitToTickets('user:status-changed', {
+        userId: transition.userId,
+        username: transition.username,
+        isOnline: transition.isOnline,
+        userStatus: transition.status,
+        lastSeen: now.toISOString(),
+      });
+    })
+    .catch((err) =>
+      log.warn(
+        `Falha ao atualizar presença (${transition.userId} -> ${transition.status}): ${err.message}`,
+      ),
+    );
+}
 
 export function getSocketServer(): NodeSocketServer | null {
   return socketInstance;
@@ -85,22 +119,13 @@ export const createSocket = (server: Server): NodeSocketServer => {
           socket.join(client, roleRoom(identity.role));
         }
 
-        const becameOnline = presenceStore.registerSocket(identity.userId, client.id);
-        if (becameOnline) {
-          const now = new Date();
-          getRepository(User)
-            .update({ id: identity.userId }, { isOnline: true, userStatus: 'online', lastSeen: now })
-            .then(() => {
-              socketEmitter.emitToTickets('user:status-changed', {
-                userId: identity.userId,
-                username: identity.username,
-                isOnline: true,
-                userStatus: 'online',
-                lastSeen: now.toISOString(),
-              });
-            })
-            .catch((err) => log.warn(`Falha ao marcar usuário online (${identity.userId}): ${err.message}`));
-        }
+        const transition = presenceStore.registerSocket(
+          identity.userId,
+          client.id,
+          identity.username,
+          true,
+        );
+        persistAndBroadcastPresence(transition);
 
         const unreadNotifications = await getRepository(TaskNotification).count({
           userId: identity.userId,
@@ -112,6 +137,8 @@ export const createSocket = (server: Server): NodeSocketServer => {
           username: identity.username,
           department: identity.department,
           role: identity.role,
+          userStatus: transition.status,
+          isOnline: transition.isOnline,
           unreadNotifications,
         });
         log.info(`Cliente conectado: ${client.id} (${identity.username} / ${userRoom(identity.userId)})`);
@@ -122,22 +149,12 @@ export const createSocket = (server: Server): NodeSocketServer => {
     onClose: (client: SocketClient) => {
       const identity = (client.user || client.metadata || {}) as SocketStaffIdentity;
       if (identity.userId) {
-        const wentOffline = presenceStore.unregisterSocket(identity.userId, client.id);
-        if (wentOffline) {
-          const now = new Date();
-          getRepository(User)
-            .update({ id: identity.userId }, { isOnline: false, userStatus: 'offline', lastSeen: now })
-            .then(() => {
-              socketEmitter.emitToTickets('user:status-changed', {
-                userId: identity.userId,
-                username: identity.username,
-                isOnline: false,
-                userStatus: 'offline',
-                lastSeen: now.toISOString(),
-              });
-            })
-            .catch((err) => log.warn(`Falha ao marcar usuário offline (${identity.userId}): ${err.message}`));
-        }
+        const transition = presenceStore.unregisterSocket(
+          identity.userId,
+          client.id,
+          identity.username,
+        );
+        persistAndBroadcastPresence(transition);
       }
       log.info(`Cliente desconectado: ${client.id}`);
     },
@@ -155,7 +172,14 @@ export const createSocket = (server: Server): NodeSocketServer => {
     if (!identity.userId) return;
     const focused = Boolean(data?.focused);
     const deviceType = data?.deviceType === 'mobile' ? 'mobile' : 'desktop';
-    presenceStore.setFocus(identity.userId, client.id, focused, deviceType);
+    const transition = presenceStore.setFocus(
+      identity.userId,
+      client.id,
+      focused,
+      deviceType,
+      identity.username,
+    );
+    persistAndBroadcastPresence(transition);
   });
 
   socket.on<{ receiverId?: string; isTyping?: boolean }>('internal:typing', (client, data) => {
@@ -170,8 +194,26 @@ export const createSocket = (server: Server): NodeSocketServer => {
     });
   });
 
+  if (presenceSweepTimer) {
+    clearInterval(presenceSweepTimer);
+  }
+  presenceSweepTimer = setInterval(() => {
+    const expiredTransitions = presenceStore.sweepExpiredFocus();
+    for (const transition of expiredTransitions) {
+      persistAndBroadcastPresence(transition);
+    }
+  }, PRESENCE_SWEEP_INTERVAL_MS);
+  presenceSweepTimer.unref();
+
   socket.start();
   socketInstance = socket;
   log.success('Servidor Socket aberto com sucesso em /ws');
   return socket;
 };
+
+export function stopPresenceSweep(): void {
+  if (presenceSweepTimer) {
+    clearInterval(presenceSweepTimer);
+    presenceSweepTimer = null;
+  }
+}

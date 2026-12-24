@@ -1,3 +1,4 @@
+import { UserStatus } from '../../entities';
 import { getSocketServer, ticketsRoom, departmentRoom, userRoom, roleRoom } from '../../socket';
 
 export interface SocketFocusState {
@@ -6,41 +7,129 @@ export interface SocketFocusState {
   updatedAt: number;
 }
 
+export interface PresenceTransition {
+  userId: string;
+  username?: string;
+  previousStatus: UserStatus;
+  status: UserStatus;
+  isOnline: boolean;
+  changed: boolean;
+}
+
 const FOCUS_TTL_MS = 45_000;
 const focusByClientId = new Map<string, { userId: string } & SocketFocusState>();
 const activeSocketsByUserId = new Map<string, Set<string>>();
+const usernameByUserId = new Map<string, string>();
+const lastStatusByUserId = new Map<string, UserStatus>();
+
+function computeUserStatus(userId: string, now = Date.now()): UserStatus {
+  const sockets = activeSocketsByUserId.get(userId);
+  if (!sockets || sockets.size === 0) return 'offline';
+
+  for (const clientId of sockets) {
+    const entry = focusByClientId.get(clientId);
+    if (entry && entry.focused && now - entry.updatedAt <= FOCUS_TTL_MS) {
+      return 'online';
+    }
+  }
+
+  return 'away';
+}
+
+function recordTransition(userId: string, username?: string, now = Date.now()): PresenceTransition {
+  if (username) {
+    usernameByUserId.set(userId, username);
+  }
+  const resolvedUsername = username || usernameByUserId.get(userId);
+  const previousStatus: UserStatus = lastStatusByUserId.get(userId) ?? 'offline';
+  const status = computeUserStatus(userId, now);
+
+  if (status === 'offline') {
+    lastStatusByUserId.delete(userId);
+    usernameByUserId.delete(userId);
+  } else {
+    lastStatusByUserId.set(userId, status);
+  }
+
+  return {
+    userId,
+    username: resolvedUsername,
+    previousStatus,
+    status,
+    isOnline: status !== 'offline',
+    changed: status !== previousStatus,
+  };
+}
 
 export const presenceStore = {
-  registerSocket(userId: string, clientId: string): boolean {
+  registerSocket(
+    userId: string,
+    clientId: string,
+    username?: string,
+    initialFocused = true,
+  ): PresenceTransition {
     let set = activeSocketsByUserId.get(userId);
-    const wasOffline = !set || set.size === 0;
     if (!set) {
       set = new Set<string>();
       activeSocketsByUserId.set(userId, set);
     }
     set.add(clientId);
-    return wasOffline;
+    focusByClientId.set(clientId, {
+      userId,
+      focused: initialFocused,
+      deviceType: 'desktop',
+      updatedAt: Date.now(),
+    });
+    return recordTransition(userId, username);
   },
 
-  unregisterSocket(userId: string, clientId: string): boolean {
+  unregisterSocket(userId: string, clientId: string, username?: string): PresenceTransition {
     focusByClientId.delete(clientId);
     const set = activeSocketsByUserId.get(userId);
-    if (!set) return true;
-    set.delete(clientId);
-    if (set.size === 0) {
-      activeSocketsByUserId.delete(userId);
-      return true;
+    if (set) {
+      set.delete(clientId);
+      if (set.size === 0) {
+        activeSocketsByUserId.delete(userId);
+      }
     }
-    return false;
+    return recordTransition(userId, username);
   },
 
-  setFocus(userId: string, clientId: string, focused: boolean, deviceType: 'desktop' | 'mobile' = 'desktop') {
+  setFocus(
+    userId: string,
+    clientId: string,
+    focused: boolean,
+    deviceType: 'desktop' | 'mobile' = 'desktop',
+    username?: string,
+  ): PresenceTransition {
+    let set = activeSocketsByUserId.get(userId);
+    if (!set) {
+      set = new Set<string>();
+      activeSocketsByUserId.set(userId, set);
+    }
+    set.add(clientId);
     focusByClientId.set(clientId, {
       userId,
       focused,
       deviceType,
       updatedAt: Date.now(),
     });
+    return recordTransition(userId, username);
+  },
+
+  sweepExpiredFocus(now = Date.now()): PresenceTransition[] {
+    const transitions: PresenceTransition[] = [];
+    for (const userId of activeSocketsByUserId.keys()) {
+      const transition = recordTransition(userId, undefined, now);
+      if (transition.changed) {
+        transitions.push(transition);
+      }
+    }
+    return transitions;
+  },
+
+  getUserStatus(userId: string): UserStatus {
+    return computeUserStatus(userId);
   },
 
   isUserFocused(userId: string, deviceType?: 'desktop' | 'mobile'): boolean {
@@ -62,6 +151,13 @@ export const presenceStore = {
   isUserConnected(userId: string): boolean {
     const set = activeSocketsByUserId.get(userId);
     return Boolean(set && set.size > 0);
+  },
+
+  reset(): void {
+    focusByClientId.clear();
+    activeSocketsByUserId.clear();
+    usernameByUserId.clear();
+    lastStatusByUserId.clear();
   },
 };
 

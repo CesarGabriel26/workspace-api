@@ -3,7 +3,7 @@ import { Segments } from '../../../middleware/request-validator.middleware';
 
 export interface UpdateNotificationSettingsDTO {
   whatsappEnabled?: boolean;
-  phoneNumber?: string;
+  phoneNumber?: string | null;
   notifyOnDuty?: boolean;
   notifyOnBusinessHours?: boolean;
   webPushNotifyOnDuty?: boolean;
@@ -14,7 +14,7 @@ export interface UpdateNotificationSettingsDTO {
 export const updateNotificationSettingsSchema = {
   [Segments.BODY]: Joi.object({
     whatsappEnabled: Joi.boolean(),
-    phoneNumber: Joi.string().trim().max(40).allow(''),
+    phoneNumber: Joi.string().trim().max(40).allow('', null),
     notifyOnDuty: Joi.boolean(),
     notifyOnBusinessHours: Joi.boolean(),
     webPushNotifyOnDuty: Joi.boolean(),

@@ -8,9 +8,6 @@ import updateSignatureController, {
 import updateNotificationSettingsController, {
   updateNotificationSettingsSchema,
 } from '../usecases/user/updateNotificationSettingsUseCase';
-import updateUserStatusController, {
-  updateUserStatusSchema,
-} from '../usecases/user/updateUserStatusUseCase';
 import listAllowedUsersController from '../usecases/user/listAllowedUsersUseCase';
 import createAllowedUserController, {
   createAllowedUserSchema,
@@ -41,12 +38,6 @@ router.patch(
   authMiddleware,
   requestValidator(updateNotificationSettingsSchema),
   updateNotificationSettingsController.handle,
-);
-router.patch(
-  '/me/status',
-  authMiddleware,
-  requestValidator(updateUserStatusSchema),
-  updateUserStatusController.handle,
 );
 
 router.get('/allowed', authMiddleware, adminMiddleware, listAllowedUsersController.handle);
